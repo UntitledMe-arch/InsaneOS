@@ -75,3 +75,8 @@ The build checks for missing dependencies and fails loudly with a clear message.
 - The system stays in CFS (`/ram`) as the root runtime filesystem.
 - This repository contains the full source and build system. Building/boot-testing requires
   an x86_64 cross-toolchain and QEMU+OVMF on the host (not bundled in this workspace).
+
+# License
+This project is licensed under the GNU General Public License v3.0 (GPL 3.0)
+
+See the [LICENSE](LICENSE) file for more details.
