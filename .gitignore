@@ -1,0 +1,6 @@
+build/
+*.iso
+*.img
+*.o
+*.elf
+*.EFI

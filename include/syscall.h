@@ -1,0 +1,68 @@
+#ifndef INSANEOS_SYSCALL_H
+#define INSANEOS_SYSCALL_H
+
+#include <stdint.h>
+
+/*
+ * InsaneOS 0.1 syscall ABI (int 0x80).
+ * Registers: rax = syscall number, rdi/rsi/rdx/r10/r8/r9 = arguments,
+ * return value in rax. All buffers are user virtual addresses.
+ */
+#define SYS_EXIT        0
+#define SYS_WRITE       1
+#define SYS_READ        2
+#define SYS_GETPID      3
+#define SYS_SPAWN       4
+#define SYS_WAITPID     5
+#define SYS_MKDIR       6
+#define SYS_CREATE      7
+#define SYS_UNLINK      8
+#define SYS_READFILE    9
+#define SYS_WRITEFILE   10
+#define SYS_STAT        11
+#define SYS_LIST        12
+#define SYS_PS          13
+#define SYS_MEMINFO     14
+#define SYS_MOUNTINFO   15
+#define SYS_REBOOT      16
+#define SYS_SHUTDOWN    17
+#define SYS_FSCHECK     18
+#define SYS_SERVICE     19
+#define SYS_YIELD       20
+#define SYS_HOSTNAME    21
+#define SYS_LOGREAD     22
+#define SYS_CLEAR       23
+
+/* fd values for SYS_WRITE / SYS_READ */
+#define STDIN_FD  0
+#define STDOUT_FD 1  /* serial + framebuffer */
+#define STDERR_FD 2  /* serial only */
+
+/* CFS entry type values shared with userspace. */
+#define CFS_T_FILE 1
+#define CFS_T_DIR  2
+
+typedef struct {
+    char name[56];
+    uint32_t size;
+    uint8_t type;
+    uint8_t perms;
+    uint16_t reserved;
+} __attribute__((packed)) sys_dirent_t;
+
+typedef struct {
+    int pid;
+    int ppid;
+    int state; /* 0=idle,1=ready,2=running,3=blocked,4=zombie */
+    char name[32];
+} __attribute__((packed)) sys_procinfo_t;
+
+/* Keyboard history control codes emitted by the PS/2 driver. */
+#define KEY_HISTORY_UP   0x10
+#define KEY_HISTORY_DOWN 0x11
+
+/* Services started from /etc/services/main.iserv */
+#define SYS_SERVICE_START 1
+#define SYS_SERVICE_STATUS 2
+
+#endif

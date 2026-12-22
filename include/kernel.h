@@ -1,0 +1,209 @@
+#ifndef INSANEOS_KERNEL_H
+#define INSANEOS_KERNEL_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include "boot_info.h"
+#include "syscall.h"
+
+#define KERNEL_NAME    "InsaneOS"
+#define KERNEL_VERSION "0.1"
+#define KERNEL_ARCH    "x86_64"
+#define KERNEL_FULL_ID "InsaneOS 0.1 x86_64"
+
+#define KERNEL_LMA 0x100000ULL
+#define KERNEL_VMA 0xFFFFFFFF80000000ULL
+#define KERNEL_HHDM 0xFFFF800000000000ULL
+
+#define PAGE_SIZE 4096ULL
+#define ALIGN_UP(x,a)   (((uint64_t)(x) + ((uint64_t)(a)-1)) & ~((uint64_t)(a)-1))
+#define ALIGN_DOWN(x,a) ((uint64_t)(x) & ~((uint64_t)(a)-1))
+
+/* logging */
+void klog_init_serial(void);
+void klog_enable_fb_mirror(int on);
+void klog_putc(char c);
+void klog_puts(const char *s);
+void kprintf(const char *fmt, ...);
+void kprintf_serial(const char *fmt, ...); /* serial + log only */
+void kpanic(const char *subsystem, const char *fmt, ...);
+size_t klog_boot_length(void);
+int klog_boot_read(size_t offset, char *buf, size_t len);
+void kpanic_frame(const char *subsystem, uint64_t rip, uint64_t cr2, const char *fmt, ...);
+
+/* serial console */
+void serial_init(void);
+void serial_putc(char c);
+int serial_getchar_nonblock(void); /* -1 if none */
+int serial_tx_ready(void);
+
+/* console/framebuffer */
+void fb_init(const boot_info_t *bi);
+void fb_putc(char c);
+void fb_puts(const char *s);
+void fb_clear(uint32_t rgb);
+void fb_set_color(uint32_t fg, uint32_t bg);
+void fb_panic_screen(void);
+bool fb_available(void);
+bool keyboard_irq_enabled(void);
+
+/* arch */
+void gdt_init(void);
+void idt_init(void);
+void interrupts_enable(void);
+void interrupts_disable(void);
+void cpu_detect(void);
+const char *cpu_brand_string(void);
+void halt_forever(void);
+
+/* memory */
+void pmm_init(boot_info_t *bi);
+uint64_t pmm_alloc_page(void);
+void pmm_free_page(uint64_t phys);
+uint64_t pmm_free_pages(void);
+uint64_t pmm_total_pages(void);
+
+void vmm_init(boot_info_t *bi);
+void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+int vmm_map_page_in(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t flags);
+void vmm_unmap_page(uint64_t virt);
+uint64_t vmm_virt_to_phys(uint64_t virt);
+uint64_t vmm_kernel_cr3(void);
+void vmm_set_alloc_hook(void (*hook)(uint64_t phys, void *ctx), void *ctx);
+uint64_t vmm_create_user_pml4(void);
+void vmm_destroy_user_pml4(uint64_t pml4_phys);
+void *phys_to_hhdm(uint64_t phys);
+uint64_t hhdm_to_phys(void *ptr);
+
+#define PTE_PRESENT  (1ULL<<0)
+#define PTE_WRITABLE (1ULL<<1)
+#define PTE_USER     (1ULL<<2)
+#define PTE_PS       (1ULL<<7)
+#define PTE_NX       (1ULL<<63)
+
+void heap_init(void);
+void *kmalloc(size_t size);
+void *kzalloc(size_t size);
+void kfree(void *ptr);
+void heap_stats(size_t *used, size_t *total);
+
+/* interrupts/timer */
+void pic_init(void);
+void pit_init(uint32_t hz);
+uint64_t timer_ticks(void);
+void timer_sleep_ms(uint64_t ms);
+
+/* drivers */
+void keyboard_init(void);
+int keyboard_getchar_nonblock(void); /* -1 if none */
+int keyboard_getchar(void);          /* blocking */
+
+void pci_init(void);
+void acpi_init(uint64_t rsdp_phys);
+void nvme_detect(void);
+
+/* fs - CFS */
+typedef struct cfs_node cfs_node_t;
+int cfs_mount(const uint8_t *image, size_t size, const char *mountpoint);
+cfs_node_t *cfs_open(const char *path);
+int cfs_read(cfs_node_t *node, void *buf, size_t size, size_t offset);
+int cfs_read_file(const char *path, void *buf, size_t max_size);
+int cfs_write_file(const char *path, const void *buf, size_t size); /* ramfs overlay */
+int cfs_create_file(const char *path);
+int cfs_mkdir(const char *path);
+int cfs_unlink(const char *path);
+typedef void (*cfs_list_cb)(const char *name, int is_dir, uint32_t size, void *ctx);
+int cfs_list_dir(const char *path, cfs_list_cb cb, void *ctx);
+int cfs_exists(const char *path);
+int cfs_is_dir(const char *path);
+uint32_t cfs_file_size(const char *path);
+int cfs_verify_integrity(void);
+
+/* process */
+typedef int (*kthread_fn)(void *arg);
+void proc_init(void);
+void scheduler_init(void);
+void scheduler_start(void);
+void yield(void);
+void proc_exit(int code);
+int proc_spawn_kernel(const char *name, kthread_fn fn, void *arg);
+int proc_spawn_user_elf(const char *name, const uint8_t *elf, size_t size);
+int proc_getpid(void);
+int proc_list(sys_procinfo_t *out, int max);
+int proc_waitpid(int pid, int *status);
+uint64_t proc_handle_user_fault(uint64_t frame, uint64_t vector);
+
+/* userspace ELF64 loader */
+#define USER_ELF_BASE  0x0000008000000000ULL
+#define USER_STACK_TOP 0x0000008001000000ULL
+#define USER_MAX_PAGES 512
+typedef struct {
+    uint64_t phys[USER_MAX_PAGES];
+    int count;
+} user_pages_t;
+int elf64_load_user(const uint8_t *elf, size_t size, uint64_t pml4_phys,
+                    user_pages_t *pages, uint64_t *out_entry, uint64_t *out_stack);
+
+/* syscall / user entry */
+uint64_t syscall_dispatch(void *frame);
+void syscall_init(void);
+void enter_usermode(uint64_t entry, uint64_t user_stack);
+
+/* services */
+void services_init(void);
+int service_start(const char *name);
+int service_status(const char *name);
+void hostname_set(const char *name);
+const char *hostname_get(void);
+
+/* utility */
+size_t kstrlen(const char *s);
+int kstrcmp(const char *a, const char *b);
+int kstrncmp(const char *a, const char *b, size_t n);
+void *kmemcpy(void *dst, const void *src, size_t n);
+void *kmemset(void *dst, int c, size_t n);
+int kmemcmp(const void *a, const void *b, size_t n);
+char *kstrcpy(char *dst, const char *src);
+char *kstrncpy(char *dst, const char *src, size_t n);
+
+static inline void outb(uint16_t port, uint8_t val) {
+    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+static inline uint8_t inb(uint16_t port) {
+    uint8_t ret;
+    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+static inline void outw(uint16_t port, uint16_t val) {
+    __asm__ volatile ("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+static inline uint16_t inw(uint16_t port) {
+    uint16_t ret;
+    __asm__ volatile ("inw %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+static inline void outl(uint16_t port, uint32_t val) {
+    __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
+}
+static inline uint32_t inl(uint16_t port) {
+    uint32_t ret;
+    __asm__ volatile ("inl %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+static inline void io_wait(void) { outb(0x80, 0); }
+static inline uint64_t rdmsr(uint32_t msr) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+    return ((uint64_t)hi << 32) | lo;
+}
+static inline void wrmsr(uint32_t msr, uint64_t val) {
+    uint32_t lo = (uint32_t)val, hi = (uint32_t)(val >> 32);
+    __asm__ volatile ("wrmsr" : : "a"(lo), "d"(hi), "c"(msr));
+}
+static inline uint64_t read_cr2(void) { uint64_t v; __asm__ volatile("mov %%cr2,%0":"=r"(v)); return v; }
+static inline uint64_t read_cr3(void) { uint64_t v; __asm__ volatile("mov %%cr3,%0":"=r"(v)); return v; }
+static inline void write_cr3(uint64_t v) { __asm__ volatile("mov %0,%%cr3"::"r"(v):"memory"); }
+static inline void invlpg(uint64_t addr) { __asm__ volatile("invlpg (%0)"::"r"(addr):"memory"); }
+
+#endif
