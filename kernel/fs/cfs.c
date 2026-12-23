@@ -169,7 +169,12 @@ int cfs_create_file(const char *path) {
 
 int cfs_mkdir(const char *path) {
     if (find_node(path)) return 0;
-    cfs_node_t *n = add_node(path, CFS_T_DIR, (uint16_t)0755, 0, NULL, NULL, 1);
+    /* Parent must exist (same rule as file creation). */
+    char np[CFS_MAX_NAME]; norm_path(path, np, sizeof(np));
+    char parent[CFS_MAX_NAME]; kstrncpy(parent, np, sizeof(parent));
+    int slash = -1; for (int i=(int)kstrlen(parent)-1;i>=0;i--){ if(parent[i]=='/'){slash=i;break;} }
+    if (slash > 0) { parent[slash]=0; cfs_node_t *pn = find_node(parent); if (!pn || pn->type != CFS_T_DIR) return -2; }
+    cfs_node_t *n = add_node(np, CFS_T_DIR, (uint16_t)0755, 0, NULL, NULL, 1);
     return n ? 0 : -1;
 }
 

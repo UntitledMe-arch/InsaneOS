@@ -75,7 +75,7 @@ static void list_cb(const char *name, int is_dir, uint32_t size, void *opaque) {
 uint64_t syscall_dispatch(void *void_frame) {
     interrupt_frame_t *f = (interrupt_frame_t*)void_frame;
     uint64_t num = f->rax;
-    uint64_t a1 = f->rdi, a2 = f->rsi, a3 = f->rdx;
+    uint64_t a1 = f->rdi, a2 = f->rsi, a3 = f->rdx, a4 = f->r10;
     char path[CFS_MAX_PATH];
 
     switch (num) {
@@ -164,10 +164,14 @@ uint64_t syscall_dispatch(void *void_frame) {
         break;
 
     case SYS_READFILE: {
+        /* a4 (r10) is an optional byte offset for reading large files in
+         * chunks; older callers pass 0. */
         if (get_path(a1, path, sizeof(path)) != 0 || !user_range_ok(a2, a3)) {
             f->rax = (uint64_t)-1; break;
         }
-        f->rax = cfs_read_file(path, (void*)(uintptr_t)a2, (size_t)a3);
+        cfs_node_t *node = cfs_open(path);
+        if (!node) { f->rax = (uint64_t)-1; break; }
+        f->rax = cfs_read(node, (void*)(uintptr_t)a2, (size_t)a3, (size_t)a4);
         break;
     }
 

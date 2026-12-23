@@ -43,6 +43,8 @@
 #define STDOUT_FD 1  /* serial + framebuffer */
 #define STDERR_FD 2  /* serial + framebuffer, not retained in the boot log */
 
+/* SYS_READFILE: a1=path, a2=buffer, a3=max bytes, a4(r10)=file offset. */
+
 /* CFS entry type values shared with userspace. */
 #define CFS_T_FILE 1
 #define CFS_T_DIR  2

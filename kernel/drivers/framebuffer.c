@@ -117,9 +117,12 @@ static int ansi_state = 0; /* 0 = normal, 1 = after ESC, 2 = inside CSI */
 static int ansi_param = 0;
 static int ansi_has_param = 0;
 
-static void erase_line(uint32_t row, uint32_t from_col, int whole) {
-    uint32_t start = whole ? 0 : from_col;
-    for (uint32_t cx = start; cx < cols; cx++)
+/* Erases columns [start, end) of one text row (end is clamped to cols). */
+static void erase_cells(uint32_t row, uint32_t start, uint32_t end) {
+    if (row >= rows) return;
+    if (start > cols) start = cols;
+    if (end > cols) end = cols;
+    for (uint32_t cx = start; cx < end; cx++)
         draw_char_cell(cx, row, ' ', bg_color, bg_color);
 }
 
@@ -139,16 +142,21 @@ static int ansi_feed(char c) {
         if (c == ';') { ansi_param = 0; ansi_has_param = 0; return 1; }
         uint32_t n = ansi_has_param && ansi_param ? (uint32_t)ansi_param : 1;
         switch (c) {
-            case 'J':
-                if (!ansi_has_param || ansi_param == 2) fb_clear(bg_color);
-                else if (ansi_param == 0) {
-                    erase_line(cursor_y, cursor_x, 0);
-                    for (uint32_t y = cursor_y + 1; y < rows; y++) erase_line(y, 0, 1);
+            case 'J': /* erase in display: 0 (default) = cursor..end, 1 = start..cursor, 2 = all */
+                if (!ansi_has_param || ansi_param == 0) {
+                    erase_cells(cursor_y, cursor_x, cols);
+                    for (uint32_t y = cursor_y + 1; y < rows; y++) erase_cells(y, 0, cols);
+                } else if (ansi_param == 1) {
+                    for (uint32_t y = 0; y < cursor_y; y++) erase_cells(y, 0, cols);
+                    erase_cells(cursor_y, 0, cursor_x + 1);
+                } else if (ansi_param == 2) {
+                    fb_clear(bg_color);
                 }
                 break;
-            case 'K':
-                if (!ansi_has_param || ansi_param == 0) erase_line(cursor_y, cursor_x, 0);
-                else erase_line(cursor_y, 0, 1);
+            case 'K': /* erase in line: 0 (default) = cursor..end, 1 = start..cursor, 2 = all */
+                if (!ansi_has_param || ansi_param == 0) erase_cells(cursor_y, cursor_x, cols);
+                else if (ansi_param == 1) erase_cells(cursor_y, 0, cursor_x + 1);
+                else if (ansi_param == 2) erase_cells(cursor_y, 0, cols);
                 break;
             case 'H': case 'f':
                 cursor_x = 0; cursor_y = 0; wrap_pending = 0;

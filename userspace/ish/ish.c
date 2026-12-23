@@ -16,6 +16,15 @@ static inline long sys3(long n, long a1, long a2, long a3) {
                       : "rcx", "r11", "memory");
     return ret;
 }
+static inline long sys4(long n, long a1, long a2, long a3, long a4) {
+    /* The ABI passes the 4th argument in r10. */
+    register long r10 __asm__("r10") = a4;
+    long ret;
+    __asm__ volatile ("int $0x80" : "=a"(ret)
+                      : "a"(n), "D"(a1), "S"(a2), "d"(a3), "r"(r10)
+                      : "rcx", "r11", "memory");
+    return ret;
+}
 static inline long sys0(long n) { return sys3(n, 0, 0, 0); }
 static inline long sys1(long n, long a1) { return sys3(n, a1, 0, 0); }
 static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
@@ -24,7 +33,8 @@ static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
  * Output sink. When capture_len >= 0, command output is buffered so it can be
  * redirected to a file with > or >> instead of being printed.
  */
-static char capture[4096];
+#define CAPTURE_MAX 262144
+static char capture[CAPTURE_MAX];
 static int capture_len = -1;
 static int capture_truncated = 0;
 
@@ -44,6 +54,12 @@ static void out(const char *s) {
 static void err(const char *s) {
     long n = 0; while (s[n]) n++;
     sys3(SYS_WRITE, STDERR_FD, (long)s, n);
+}
+static void errnum(long v) {
+    char tmp[24]; int i = 0;
+    if (v == 0) tmp[i++] = '0';
+    while (v > 0) { tmp[i++] = '0' + (v % 10); v /= 10; }
+    while (i) { char c = tmp[--i]; sys3(SYS_WRITE, STDERR_FD, (long)&c, 1); }
 }
 static void outnum(long v) {
     char tmp[24]; int i = 0;
@@ -75,11 +91,25 @@ static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static void scpy(char *d, const char *s, int cap) {
     int i = 0; while (i < cap - 1 && s[i]) { d[i] = s[i]; i++; } d[i] = 0;
 }
+/* Joins a directory and an entry name with exactly one slash. */
+static void join_path(const char *dir, const char *name, char *out, int cap) {
+    scpy(out, dir, cap);
+    int l = slen(out);
+    if (l > 0 && out[l-1] != '/') { out[l++] = '/'; out[l] = 0; }
+    scpy(out + l, name, cap - l);
+}
 static int atoi_(const char *s) {
     int v = 0, neg = 0;
     if (*s == '-') { neg = 1; s++; }
     while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
     return neg ? -v : v;
+}
+static int is_number(const char *s) {
+    if (!s || !*s) return 0;
+    if (*s == '-') s++;
+    if (!*s) return 0;
+    while (*s) { if (*s < '0' || *s > '9') return 0; s++; }
+    return 1;
 }
 static int contains_n(const char *hay, long n, const char *needle) {
     long m = slen(needle);
@@ -155,6 +185,53 @@ static void resolve(const char *in, char *out, int cap) {
         while (parts[i][j] && n + 1 < cap) out[n++] = parts[i][j++];
         out[n] = 0;
     }
+}
+
+/* ------------------------------------------------------- whole-file access */
+
+#define FILEBUF_MAX 65536
+static char filebuf[FILEBUF_MAX];
+
+/*
+ * Reads a whole file into filebuf in chunks. Returns the length, -1 if the
+ * file is missing/unreadable, or -2 if it does not fit (never truncates
+ * silently).
+ */
+static long read_file(const char *path) {
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0) return -1;
+    if (st.type != CFS_T_FILE) return -1;
+    if (st.size > FILEBUF_MAX) return -2;
+    long total = 0;
+    while (total < (long)st.size) {
+        long want = (long)st.size - total;
+        if (want > FILEBUF_MAX - total) want = FILEBUF_MAX - total;
+        long n = sys4(SYS_READFILE, (long)path, (long)(filebuf + total), want, total);
+        if (n <= 0) break;
+        total += n;
+    }
+    return total;
+}
+
+/* Reports a read_file() failure; returns 1 when the read succeeded. */
+static int read_ok(const char *arg, const char *who, long n) {
+    if (n >= 0) return 1;
+    err(who); err(": ");
+    if (n == -2) { err("file too large: "); err(arg); }
+    else { err("cannot read "); err(arg); }
+    err("\n");
+    return 0;
+}
+
+/* Text tools refuse to spew raw binary into the terminal. */
+static int looks_binary(const char *buf, long n) {
+    for (long i = 0; i < n && i < 4096; i++)
+        if (buf[i] == 0) return 1;
+    return 0;
+}
+
+static void binary_note(const char *who, const char *arg) {
+    err(who); err(": "); err(arg); err(": binary file (use hexdump)\n");
 }
 
 /* ---------------------------------------------------------------- line edit */
@@ -404,7 +481,7 @@ static void cmd_help(void) {
 static void cmd_ls(const char *arg) {
     char path[160];
     resolve(arg, path, sizeof(path));
-    static char entries[64 * sizeof(sys_dirent_t)];
+    static char entries[256 * sizeof(sys_dirent_t)];
     long n = sys3(SYS_LIST, (long)path, (long)entries, sizeof(entries));
     if (n < 0) { err("ls: cannot access "); err(arg && arg[0] ? arg : "."); err("\n"); return; }
     if (n == 0) return;
@@ -429,16 +506,31 @@ static void cmd_cd(const char *arg) {
     scpy(cwd, path, sizeof(cwd));
 }
 
+#define STREAM_MAX 1024
+static char stream[STREAM_MAX];
+
+/* Streams a whole file through out_ch in chunks (no size limit). */
 static void cmd_cat(const char *arg) {
     if (!arg || !arg[0]) { err("cat: missing file name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
-    if (n < 0) { err("cat: cannot read "); err(arg); err("\n"); return; }
-    buf[n] = 0;
-    out(buf);
-    if (n > 0 && buf[n-1] != '\n') out("\n");
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
+        err("cat: cannot read "); err(arg); err("\n");
+        return;
+    }
+    long off = 0;
+    char last = '\n';
+    for (;;) {
+        long n = sys4(SYS_READFILE, (long)path, (long)stream, STREAM_MAX, off);
+        if (n <= 0) break;
+        if (off == 0 && capture_len < 0 && looks_binary(stream, n)) { binary_note("cat", arg); return; }
+        for (long i = 0; i < n; i++) out_ch(stream[i]);
+        last = stream[n-1];
+        off += n;
+        if (n < STREAM_MAX) break;
+    }
+    if (capture_len < 0 && off > 0 && last != '\n') out("\n");
 }
 
 static void cmd_create(const char *arg, int dir) {
@@ -452,7 +544,11 @@ static void cmd_create(const char *arg, int dir) {
         return;
     }
     long r = sys1(dir ? SYS_MKDIR : SYS_CREATE, (long)path);
-    if (r != 0) { err(dir ? "mkdir: failed: " : "touch: failed: "); err(arg); err("\n"); }
+    if (r != 0) {
+        if (r == -2) err(dir ? "mkdir: no such parent directory: " : "touch: no such parent directory: ");
+        else err(dir ? "mkdir: failed: " : "touch: failed: ");
+        err(arg); err("\n");
+    }
 }
 
 static void rm_rec(const char *path, int depth) {
@@ -462,10 +558,7 @@ static void rm_rec(const char *path, int depth) {
         sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
         for (long i = 0; i < n; i++) {
             char child[160];
-            scpy(child, path, sizeof(child));
-            int l = slen(child);
-            if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
-            scpy(child + l, e[i].name, sizeof(child) - l);
+            join_path(path, e[i].name, child, sizeof(child));
             if (e[i].type == CFS_T_DIR) rm_rec(child, depth + 1);
             sys1(SYS_UNLINK, (long)child);
         }
@@ -483,7 +576,14 @@ static void cmd_rm(const char *arg) {
     } else if (streq(arg, "-r")) { err("rm: missing name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
-    if (recursive) { rm_rec(path, 0); return; }
+    if (recursive) {
+        if (streq(path, "/ram") || streq(path, "/ram/")) {
+            err("rm: refusing to remove the root filesystem\n");
+            return;
+        }
+        rm_rec(path, 0);
+        return;
+    }
     long r = sys1(SYS_UNLINK, (long)path);
     if (r == -1) { err("rm: not found: "); err(arg); err("\n"); }
     else if (r == -2) { err("rm: directory not empty: "); err(arg); err("\n"); }
@@ -530,10 +630,9 @@ static void cmd_cp(const char *arg, int move) {
         return;
     }
 
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)src, (long)buf, sizeof(buf));
-    if (n < 0) { err("cp: cannot read "); err(srcname); err("\n"); return; }
-    if (sys3(SYS_WRITEFILE, (long)dst, (long)buf, n) < 0)
+    long n = read_file(src);
+    if (!read_ok(srcname, "cp", n)) return;
+    if (sys3(SYS_WRITEFILE, (long)dst, (long)filebuf, n) < 0)
         err("cp: cannot write destination\n");
 }
 
@@ -541,18 +640,26 @@ static void cmd_wc(const char *arg) {
     if (!arg || !arg[0]) { err("wc: missing file name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
-    if (n < 0) { err("wc: cannot read "); err(arg); err("\n"); return; }
-    long lines = 0, words = 0;
-    int inword = 0;
-    for (long i = 0; i < n; i++) {
-        char c = buf[i];
-        if (c == '\n') lines++;
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') inword = 0;
-        else if (!inword) { inword = 1; words++; }
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
+        err("wc: cannot read "); err(arg); err("\n");
+        return;
     }
-    outnum(lines); out(" "); outnum(words); out(" "); outnum(n); out(" "); out(arg); out("\n");
+    long lines = 0, words = 0, total = 0;
+    int inword = 0;
+    for (;;) {
+        long n = sys4(SYS_READFILE, (long)path, (long)stream, STREAM_MAX, total);
+        if (n <= 0) break;
+        for (long i = 0; i < n; i++) {
+            char c = stream[i];
+            if (c == '\n') lines++;
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') inword = 0;
+            else if (!inword) { inword = 1; words++; }
+        }
+        total += n;
+        if (n < STREAM_MAX) break;
+    }
+    outnum(lines); out(" "); outnum(words); out(" "); outnum(total); out(" "); out(arg); out("\n");
 }
 
 static void cmd_headtail(const char *arg, int tail) {
@@ -565,10 +672,11 @@ static void cmd_headtail(const char *arg, int tail) {
     int count = 10;
     const char *file = toks[0];
     if (nt >= 2 && streq(toks[0], "-n")) {
+        if (!is_number(toks[1])) { err(who); err(": invalid line count: "); err(toks[1]); err("\n"); return; }
         count = atoi_(toks[1]);
         if (nt < 3) { err(who); err(": missing file name\n"); return; }
         file = toks[2];
-    } else if (nt >= 2 && toks[0][0] == '-' && toks[0][1] >= '0' && toks[0][1] <= '9') {
+    } else if (nt >= 2 && toks[0][0] == '-' && is_number(toks[0] + 1)) {
         count = atoi_(toks[0] + 1);
         file = toks[1];
     }
@@ -576,27 +684,27 @@ static void cmd_headtail(const char *arg, int tail) {
 
     char path[160];
     resolve(file, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
-    if (n < 0) { err(who); err(": cannot read "); err(file); err("\n"); return; }
+    long n = read_file(path);
+    if (!read_ok(file, who, n)) return;
+    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note(who, file); return; }
 
     if (!tail) {
         long i = 0; int printed = 0;
         while (i < n && printed < count) {
-            char c = buf[i++];
+            char c = filebuf[i++];
             out_ch(c);
             if (c == '\n') printed++;
         }
-        if (i > 0 && buf[i-1] != '\n') out("\n");
+        if (capture_len < 0 && i > 0 && filebuf[i-1] != '\n') out("\n");
     } else {
         long total = 0;
-        for (long i = 0; i < n; i++) if (buf[i] == '\n') total++;
-        if (n > 0 && buf[n-1] != '\n') total++;
+        for (long i = 0; i < n; i++) if (filebuf[i] == '\n') total++;
+        if (n > 0 && filebuf[n-1] != '\n') total++;
         long skip = total > count ? total - count : 0;
         long i = 0, line = 0;
-        while (i < n && line < skip) { if (buf[i] == '\n') line++; i++; }
-        for (long j = i; j < n; j++) out_ch(buf[j]);
-        if (n > 0 && buf[n-1] != '\n') out("\n");
+        while (i < n && line < skip) { if (filebuf[i] == '\n') line++; i++; }
+        for (long j = i; j < n; j++) out_ch(filebuf[j]);
+        if (capture_len < 0 && n > 0 && filebuf[n-1] != '\n') out("\n");
     }
 }
 
@@ -609,18 +717,21 @@ static void cmd_grep(const char *arg) {
     }
     char path[160];
     resolve(file, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
-    if (n < 0) { err("grep: cannot read "); err(file); err("\n"); return; }
+    long n = read_file(path);
+    if (!read_ok(file, "grep", n)) return;
+    if (looks_binary(filebuf, n)) {
+        if (contains_n(filebuf, n, pat)) { err("Binary file "); err(file); err(" matches\n"); }
+        return;
+    }
     long i = 0, lineno = 1;
     while (i < n) {
         long start = i;
-        while (i < n && buf[i] != '\n') i++;
+        while (i < n && filebuf[i] != '\n') i++;
         long endline = i;
         if (i < n) i++;
-        if (contains_n(buf + start, endline - start, pat)) {
+        if (contains_n(filebuf + start, endline - start, pat)) {
             outnum(lineno); out(": ");
-            for (long j = start; j < endline; j++) out_ch(buf[j]);
+            for (long j = start; j < endline; j++) out_ch(filebuf[j]);
             out("\n");
         }
         lineno++;
@@ -640,10 +751,7 @@ static void tree_rec(const char *path, int depth) {
             out("/\n");
             tree_budget--;
             char child[160];
-            scpy(child, path, sizeof(child));
-            int l = slen(child);
-            if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
-            scpy(child + l, e[i].name, sizeof(child) - l);
+            join_path(path, e[i].name, child, sizeof(child));
             tree_rec(child, depth + 1);
         } else {
             out("  "); outnum(e[i].size); out("\n");
@@ -654,50 +762,73 @@ static void tree_rec(const char *path, int depth) {
 static void cmd_tree(const char *arg) {
     char path[160];
     resolve(arg, path, sizeof(path));
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0) {
+        err("tree: cannot access "); err(arg && arg[0] ? arg : "."); err("\n");
+        return;
+    }
     out(path); out("\n");
+    if (st.type != CFS_T_DIR) return;
     tree_budget = 200;
     tree_rec(path, 1);
+    if (tree_budget <= 0) out("... (truncated)\n");
 }
 
-static void find_rec(const char *path, const char *needle, int depth) {
-    if (depth > 5) return;
+static void find_rec(const char *path, const char *needle, int depth, int maxdepth) {
+    if (depth > maxdepth) return;
     long n = sys3(SYS_LIST, (long)path, (long)tree_entries[depth], sizeof(tree_entries[depth]));
     if (n < 0) return;
     sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
     for (long i = 0; i < n; i++) {
         char child[160];
-        scpy(child, path, sizeof(child));
-        int l = slen(child);
-        if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
-        scpy(child + l, e[i].name, sizeof(child) - l);
+        join_path(path, e[i].name, child, sizeof(child));
         if (!needle[0] || contains_n(child, slen(child), needle)) { out(child); out("\n"); }
-        if (e[i].type == CFS_T_DIR) find_rec(child, needle, depth + 1);
+        if (e[i].type == CFS_T_DIR) find_rec(child, needle, depth + 1, maxdepth);
     }
 }
 
+/* find <dir> [name|maxdepth] [maxdepth] */
 static void cmd_find(const char *arg) {
     char tok[LINE_MAX];
     const char *p = arg;
-    if (!next_tok(&p, tok, sizeof(tok))) { err("usage: find <dir> [name]\n"); return; }
+    if (!next_tok(&p, tok, sizeof(tok))) { err("usage: find <dir> [name] [maxdepth]\n"); return; }
     char root[160];
     resolve(tok, root, sizeof(root));
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)root, (long)&st, sizeof(st)) != 0) {
+        err("find: cannot access "); err(tok); err("\n");
+        return;
+    }
+    if (st.type != CFS_T_DIR) { out(root); out("\n"); return; }
+
     char needle[LINE_MAX] = "";
-    next_tok(&p, needle, sizeof(needle));
+    int maxdepth = 5;
+    char second[LINE_MAX];
+    if (next_tok(&p, second, sizeof(second))) {
+        if (is_number(second)) {
+            maxdepth = atoi_(second);
+        } else {
+            scpy(needle, second, sizeof(needle));
+            if (next_tok(&p, second, sizeof(second)) && is_number(second)) maxdepth = atoi_(second);
+        }
+    }
+    if (maxdepth < 0) maxdepth = 0;
+    if (maxdepth > 5) maxdepth = 5;
     out(root); out("\n");
-    find_rec(root, needle, 1);
+    find_rec(root, needle, 1, maxdepth);
 }
 
 static void cmd_more(const char *arg) {
     if (!arg || !arg[0]) { err("more: missing file name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
-    if (n < 0) { err("more: cannot read "); err(arg); err("\n"); return; }
+    long n = read_file(path);
+    if (!read_ok(arg, "more", n)) return;
+    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note("more", arg); return; }
     long i = 0;
     int lines = 0;
     while (i < n) {
-        char c = buf[i++];
+        char c = filebuf[i++];
         out_ch(c);
         if (c != '\n') continue;
         if (++lines >= 22 && i < n) {
@@ -728,16 +859,17 @@ static void cmd_sort(const char *arg) {
     if (!file || !file[0]) { err("sort: missing file name\n"); return; }
     char path[160];
     resolve(file, path, sizeof(path));
-    static char buf[3072];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
-    if (n < 0) { err("sort: cannot read "); err(file); err("\n"); return; }
+    long n = read_file(path);
+    if (!read_ok(file, "sort", n)) return;
 
-    static int offs[512], lens[512];
+    #define SORT_MAX_LINES 2048
+    static int offs[SORT_MAX_LINES], lens[SORT_MAX_LINES];
     int count = 0;
     long i = 0;
-    while (i < n && count < 512) {
+    while (i < n) {
         long s0 = i;
-        while (i < n && buf[i] != '\n') i++;
+        while (i < n && filebuf[i] != '\n') i++;
+        if (count >= SORT_MAX_LINES) { err("sort: too many lines\n"); return; }
         offs[count] = (int)s0;
         lens[count] = (int)(i - s0);
         count++;
@@ -747,7 +879,7 @@ static void cmd_sort(const char *arg) {
     for (int a = 1; a < count; a++) {
         int o = offs[a], l = lens[a];
         int b = a - 1;
-        while (b >= 0 && line_cmp(buf + offs[b], lens[b], buf + o, l) > 0) {
+        while (b >= 0 && line_cmp(filebuf + offs[b], lens[b], filebuf + o, l) > 0) {
             offs[b + 1] = offs[b];
             lens[b + 1] = lens[b];
             b--;
@@ -757,15 +889,17 @@ static void cmd_sort(const char *arg) {
     }
     for (int a = 0; a < count; a++) {
         if (unique && a > 0 &&
-            line_cmp(buf + offs[a], lens[a], buf + offs[a - 1], lens[a - 1]) == 0) continue;
-        for (int j = 0; j < lens[a]; j++) out_ch(buf[offs[a] + j]);
+            line_cmp(filebuf + offs[a], lens[a], filebuf + offs[a - 1], lens[a - 1]) == 0) continue;
+        for (int j = 0; j < lens[a]; j++) out_ch(filebuf[offs[a] + j]);
         out("\n");
     }
 }
 
 static void cmd_seq(const char *arg) {
+    if (!arg || !arg[0]) { err("seq: missing number\n"); return; }
+    if (!is_number(arg)) { err("seq: invalid number: "); err(arg); err("\n"); return; }
     long n = atoi_(arg);
-    if (n > 10000) n = 10000;
+    if (n > 10000) { err("seq: capped at 10000\n"); n = 10000; }
     for (long i = 1; i <= n; i++) { outnum(i); out("\n"); }
 }
 
@@ -779,9 +913,9 @@ static void cmd_hexdump(const char *arg) {
     if (!arg || !arg[0]) { err("hexdump: missing file name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
-    static unsigned char buf[1024];
-    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
-    if (n < 0) { err("hexdump: cannot read "); err(arg); err("\n"); return; }
+    long n = read_file(path);
+    if (!read_ok(arg, "hexdump", n)) return;
+    const unsigned char *buf = (const unsigned char*)filebuf;
     for (long off = 0; off < n; off += 16) {
         outhex((unsigned long)off, 8); out("  ");
         for (int i = 0; i < 16; i++) {
@@ -854,6 +988,7 @@ static void cmd_date(void) {
 
 static void cmd_sleep(const char *arg) {
     if (!arg || !arg[0]) { err("sleep: missing seconds\n"); return; }
+    if (!is_number(arg)) { err("sleep: invalid number: "); err(arg); err("\n"); return; }
     long secs = atoi_(arg);
     if (secs > 0) sys1(SYS_SLEEP, secs * 1000);
 }
@@ -879,7 +1014,7 @@ static void cmd_hostname(void) {
 }
 
 static void cmd_lspci(void) {
-    static sys_pciinfo_t list[32];
+    static sys_pciinfo_t list[64];
     long n = sys2(SYS_PCI, (long)list, sizeof(list));
     if (n < 0) { err("lspci: failed\n"); return; }
     for (long i = 0; i < n; i++) {
@@ -991,19 +1126,20 @@ static void run(const char *line) {
         char path[160];
         resolve(target, path, sizeof(path));
         if (append) {
-            static char old[4096];
-            long m = sys3(SYS_READFILE, (long)path, (long)old, sizeof(old));
+            /* filebuf is free once the command has finished; reuse it. */
+            long m = read_file(path);
+            if (m == -2) { err("ish: append target too large\n"); return; }
             if (m > 0) {
-                if ((long)n + m > (long)sizeof(old)) { err("ish: append result too large\n"); return; }
-                for (int i = 0; i < n; i++) old[m + i] = capture[i];
-                sys3(SYS_WRITEFILE, (long)path, (long)old, m + n);
+                if ((long)n + m > FILEBUF_MAX) { err("ish: append result too large\n"); return; }
+                for (int i = 0; i < n; i++) filebuf[m + i] = capture[i];
+                sys3(SYS_WRITEFILE, (long)path, (long)filebuf, m + n);
             } else {
                 sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
             }
         } else {
             sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
         }
-        if (was_truncated) err("ish: output truncated at 4096 bytes\n");
+        if (was_truncated) { err("ish: output truncated at "); errnum(CAPTURE_MAX); err(" bytes\n"); }
     }
 }
 
