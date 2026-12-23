@@ -53,6 +53,7 @@ KERNEL_SRCS_C := \
 	kernel/drivers/framebuffer.c \
 	kernel/drivers/serial.c \
 	kernel/drivers/keyboard.c \
+	kernel/drivers/rtc.c \
 	kernel/drivers/cpu.c \
 	kernel/drivers/pci.c \
 	kernel/drivers/acpi.c \

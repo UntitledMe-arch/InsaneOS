@@ -80,6 +80,11 @@ int elf64_load_user(const uint8_t *elf, size_t size, uint64_t pml4,
     }
 
     *out_entry = eh->e_entry;
-    *out_stack = ALIGN_DOWN(USER_STACK_TOP - 16, 16);
+    /*
+     * The SysV ABI expects rsp % 16 == 8 at function entry (as if a return
+     * address had been pushed). _start is entered by iretq, so leave that
+     * slot: otherwise aligned SSE spills (movaps) fault with #GP.
+     */
+    *out_stack = ALIGN_DOWN(USER_STACK_TOP - 16, 16) - 8;
     return 0;
 }

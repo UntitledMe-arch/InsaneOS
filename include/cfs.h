@@ -27,8 +27,8 @@ typedef struct {
     uint32_t offset;         /* from start of image */
     uint32_t size;
     uint8_t  type;           /* CFS_T_FILE/ CFS_T_DIR */
-    uint8_t  perms;          /* unix-like bits (rwxr-xr-x etc) */
-    uint16_t reserved;
+    uint16_t perms;          /* unix-like bits (rwxr-xr-x etc), 9 bits */
+    uint8_t  reserved;
     uint32_t checksum;       /* simple FNV-1a of data */
 } __attribute__((packed)) cfs_disk_entry_t;
 

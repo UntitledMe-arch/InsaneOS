@@ -32,6 +32,11 @@
 #define SYS_HOSTNAME    21
 #define SYS_LOGREAD     22
 #define SYS_CLEAR       23
+#define SYS_UPTIME      24
+#define SYS_SLEEP       25
+#define SYS_TIME        26
+#define SYS_RENAME      27
+#define SYS_PCI         28
 
 /* fd values for SYS_WRITE / SYS_READ */
 #define STDIN_FD  0
@@ -46,8 +51,8 @@ typedef struct {
     char name[56];
     uint32_t size;
     uint8_t type;
-    uint8_t perms;
-    uint16_t reserved;
+    uint16_t perms; /* 9 permission bits: 0644, 0755, ... */
+    uint8_t reserved;
 } __attribute__((packed)) sys_dirent_t;
 
 typedef struct {
@@ -56,6 +61,18 @@ typedef struct {
     int state; /* 0=idle,1=ready,2=running,3=blocked,4=zombie */
     char name[32];
 } __attribute__((packed)) sys_procinfo_t;
+
+/* One PCI function, as filled by SYS_PCI. */
+typedef struct {
+    uint16_t vendor, device;
+    uint8_t bus, slot, func;
+    uint8_t classc, subclass, prog;
+} __attribute__((packed)) sys_pciinfo_t;
+
+/* Filled by SYS_TIME from the CMOS real-time clock (local time). */
+typedef struct {
+    int year, month, day, hour, minute, second;
+} __attribute__((packed)) sys_time_t;
 
 /* Keyboard history control codes emitted by the PS/2 driver. */
 #define KEY_HISTORY_UP   0x10

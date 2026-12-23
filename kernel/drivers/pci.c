@@ -41,6 +41,21 @@ void pci_init(void) {
     kprintf("[Kernel] PCI: %d device(s) found\n", device_count);
 }
 
+int pci_list(sys_pciinfo_t *out, int max) {
+    int n = 0;
+    for (int i = 0; i < device_count && n < max; i++, n++) {
+        out[n].vendor = devices[i].vendor;
+        out[n].device = devices[i].device;
+        out[n].bus = devices[i].bus;
+        out[n].slot = devices[i].slot;
+        out[n].func = devices[i].func;
+        out[n].classc = devices[i].classc;
+        out[n].subclass = devices[i].subclass;
+        out[n].prog = devices[i].prog;
+    }
+    return n;
+}
+
 void nvme_detect(void) {
     int found = 0;
     for (int i = 0; i < device_count; i++) {

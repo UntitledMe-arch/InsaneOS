@@ -92,6 +92,7 @@ void heap_stats(size_t *used, size_t *total);
 void pic_init(void);
 void pit_init(uint32_t hz);
 uint64_t timer_ticks(void);
+uint64_t timer_ms(void);
 void timer_sleep_ms(uint64_t ms);
 
 /* drivers */
@@ -100,8 +101,10 @@ int keyboard_getchar_nonblock(void); /* -1 if none */
 int keyboard_getchar(void);          /* blocking */
 
 void pci_init(void);
+int pci_list(sys_pciinfo_t *out, int max);
 void acpi_init(uint64_t rsdp_phys);
 void nvme_detect(void);
+int rtc_read(int *year, int *month, int *day, int *hour, int *minute, int *second);
 
 /* fs - CFS */
 typedef struct cfs_node cfs_node_t;
@@ -113,6 +116,7 @@ int cfs_write_file(const char *path, const void *buf, size_t size); /* ramfs ove
 int cfs_create_file(const char *path);
 int cfs_mkdir(const char *path);
 int cfs_unlink(const char *path);
+int cfs_rename(const char *old_path, const char *new_path);
 typedef void (*cfs_list_cb)(const char *name, int is_dir, uint32_t size, void *ctx);
 int cfs_list_dir(const char *path, cfs_list_cb cb, void *ctx);
 int cfs_exists(const char *path);

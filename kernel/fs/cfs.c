@@ -10,7 +10,7 @@
 typedef struct cfs_node {
     char name[CFS_MAX_NAME];
     uint8_t type;
-    uint8_t perms;
+    uint16_t perms;
     uint32_t size;
     const uint8_t *data; /* for base image */
     uint8_t *overlay_data; /* for ram overlay */
@@ -72,7 +72,7 @@ static cfs_node_t *find_node(const char *path) {
     return NULL;
 }
 
-static cfs_node_t *add_node(const char *path, uint8_t type, uint8_t perms, uint32_t size, const uint8_t *data, uint8_t *odata, int overlay) {
+static cfs_node_t *add_node(const char *path, uint8_t type, uint16_t perms, uint32_t size, const uint8_t *data, uint8_t *odata, int overlay) {
     if (node_count >= (int)(CFS_MAX_FILES*2)) return NULL;
     cfs_node_t *n = &nodes[node_count++];
     kmemset(n, 0, sizeof(*n));
@@ -97,7 +97,7 @@ int cfs_mount(const uint8_t *image, size_t size, const char *mp) {
     kmemset(nodes, 0, sizeof(nodes));
 
     /* add mountpoint root */
-    add_node("/ram", CFS_T_DIR, (uint8_t)0755, 0, NULL, NULL, 0);
+    add_node("/ram", CFS_T_DIR, (uint16_t)0755, 0, NULL, NULL, 0);
 
     const cfs_disk_entry_t *tbl = (const cfs_disk_entry_t*)(image + sb->table_offset);
     for (uint32_t i = 0; i < sb->file_count && i < CFS_MAX_FILES; i++) {
@@ -118,7 +118,7 @@ int cfs_mount(const uint8_t *image, size_t size, const char *mp) {
         for (int k = (int)kstrlen(tmp)-1; k > 4; k--) {
             if (tmp[k] == '/') {
                 tmp[k] = 0;
-                if (!find_node(tmp)) add_node(tmp, CFS_T_DIR, (uint8_t)0755, 0, NULL, NULL, 0);
+                if (!find_node(tmp)) add_node(tmp, CFS_T_DIR, (uint16_t)0755, 0, NULL, NULL, 0);
             }
         }
         const uint8_t *data = image + e->offset;
@@ -163,13 +163,13 @@ int cfs_create_file(const char *path) {
     char parent[CFS_MAX_NAME]; kstrncpy(parent, np, sizeof(parent));
     int slash = -1; for (int i=(int)kstrlen(parent)-1;i>=0;i--){ if(parent[i]=='/'){slash=i;break;} }
     if (slash > 0) { parent[slash]=0; if (!find_node(parent)) return -2; }
-    cfs_node_t *n = add_node(np, CFS_T_FILE, (uint8_t)0644, 0, NULL, NULL, 1);
+    cfs_node_t *n = add_node(np, CFS_T_FILE, (uint16_t)0644, 0, NULL, NULL, 1);
     return n ? 0 : -1;
 }
 
 int cfs_mkdir(const char *path) {
     if (find_node(path)) return 0;
-    cfs_node_t *n = add_node(path, CFS_T_DIR, (uint8_t)0755, 0, NULL, NULL, 1);
+    cfs_node_t *n = add_node(path, CFS_T_DIR, (uint16_t)0755, 0, NULL, NULL, 1);
     return n ? 0 : -1;
 }
 
@@ -203,6 +203,48 @@ int cfs_unlink(const char *path) {
     }
     if (n->overlay && n->overlay_data) kfree(n->overlay_data);
     n->used = 0;
+    return 0;
+}
+
+int cfs_rename(const char *old_path, const char *new_path) {
+    cfs_node_t *n = find_node(old_path);
+    if (!n) return -1;
+    char np[CFS_MAX_NAME];
+    norm_path(new_path, np, sizeof(np));
+    if (kstrlen(np) >= CFS_MAX_NAME - 1) return -4;
+    if (find_node(np)) return -2; /* destination already exists */
+
+    /* Parent of the destination must exist and be a directory. */
+    char parent[CFS_MAX_NAME];
+    kstrncpy(parent, np, sizeof(parent));
+    int slash = -1;
+    for (int i = (int)kstrlen(parent) - 1; i >= 0; i--)
+        if (parent[i] == '/') { slash = i; break; }
+    if (slash > 0) {
+        parent[slash] = 0;
+        cfs_node_t *pn = find_node(parent);
+        if (!pn || pn->type != CFS_T_DIR) return -3;
+    }
+
+    char old[CFS_MAX_NAME];
+    kstrncpy(old, n->name, sizeof(old));
+    size_t oldl = kstrlen(old);
+    /* Refuse to move a directory inside itself. */
+    if (kstrncmp(np, old, oldl) == 0 && np[oldl] == '/') return -5;
+
+    /* Rewrite the node and, for directories, every descendant path. */
+    for (int i = 0; i < node_count; i++) {
+        if (!nodes[i].used) continue;
+        if (kstrncmp(nodes[i].name, old, oldl) != 0) continue;
+        if (nodes[i].name[oldl] != 0 && nodes[i].name[oldl] != '/') continue;
+        const char *rest = nodes[i].name + oldl;
+        char full[CFS_MAX_NAME];
+        size_t a = kstrlen(np), b = kstrlen(rest);
+        if (a + b >= sizeof(full)) return -4;
+        kmemcpy(full, np, a);
+        kmemcpy(full + a, rest, b + 1);
+        kstrncpy(nodes[i].name, full, sizeof(nodes[i].name));
+    }
     return 0;
 }
 

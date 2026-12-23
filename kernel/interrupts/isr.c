@@ -22,7 +22,9 @@ extern void keyboard_irq_handler(void);
 extern uint64_t syscall_dispatch(void *frame);
 
 static volatile uint64_t g_ticks = 0;
+static uint32_t g_timer_hz = 100;
 uint64_t timer_ticks(void) { return g_ticks; }
+uint64_t timer_ms(void) { return g_timer_hz ? g_ticks * 1000 / g_timer_hz : g_ticks; }
 
 static void pic_eoi(int irq) {
     if (irq >= 8) outb(0xA0, 0x20);
@@ -46,6 +48,7 @@ void pic_init(void) {
 
 void pit_init(uint32_t hz) {
     if (hz == 0) hz = 100;
+    g_timer_hz = hz;
     uint32_t divisor = 1193182 / hz;
     outb(0x43, 0x36);
     outb(0x40, (uint8_t)(divisor & 0xFF));

@@ -20,13 +20,26 @@ static inline long sys0(long n) { return sys3(n, 0, 0, 0); }
 static inline long sys1(long n, long a1) { return sys3(n, a1, 0, 0); }
 static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
 
+/*
+ * Output sink. When capture_len >= 0, command output is buffered so it can be
+ * redirected to a file with > or >> instead of being printed.
+ */
+static char capture[4096];
+static int capture_len = -1;
+static int capture_truncated = 0;
+
+static void out_ch(char c) {
+    if (capture_len >= 0) {
+        if (capture_len < (int)sizeof(capture)) capture[capture_len++] = c;
+        else capture_truncated = 1;
+        return;
+    }
+    sys3(SYS_WRITE, STDOUT_FD, (long)&c, 1);
+}
 static void out(const char *s) {
+    if (capture_len >= 0) { while (*s) out_ch(*s++); return; }
     long n = 0; while (s[n]) n++;
     sys3(SYS_WRITE, STDOUT_FD, (long)s, n);
-}
-/* Echoes exactly one character; never relies on NUL termination. */
-static void out_ch(char c) {
-    sys3(SYS_WRITE, STDOUT_FD, (long)&c, 1);
 }
 static void err(const char *s) {
     long n = 0; while (s[n]) n++;
@@ -36,8 +49,19 @@ static void outnum(long v) {
     char tmp[24]; int i = 0;
     if (v == 0) tmp[i++] = '0';
     while (v > 0) { tmp[i++] = '0' + (v % 10); v /= 10; }
-    while (i) { char c = tmp[--i]; sys3(SYS_WRITE, STDOUT_FD, (long)&c, 1); }
+    while (i) out_ch(tmp[--i]);
 }
+static void outoct(unsigned long v) {
+    char tmp[24]; int i = 0;
+    if (v == 0) tmp[i++] = '0';
+    while (v) { tmp[i++] = '0' + (v & 7); v >>= 3; }
+    while (i) out_ch(tmp[--i]);
+}
+static void outhex(unsigned long v, int digits) {
+    const char *d = "0123456789abcdef";
+    for (int i = digits - 1; i >= 0; i--) out_ch(d[(v >> (i * 4)) & 0xF]);
+}
+static void pad2(long v) { if (v < 10) out_ch('0'); outnum(v); }
 
 static int streq(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
@@ -51,13 +75,47 @@ static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static void scpy(char *d, const char *s, int cap) {
     int i = 0; while (i < cap - 1 && s[i]) { d[i] = s[i]; i++; } d[i] = 0;
 }
+static int atoi_(const char *s) {
+    int v = 0, neg = 0;
+    if (*s == '-') { neg = 1; s++; }
+    while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+    return neg ? -v : v;
+}
+static int contains_n(const char *hay, long n, const char *needle) {
+    long m = slen(needle);
+    if (m == 0) return 1;
+    for (long i = 0; i + m <= n; i++) {
+        long j = 0;
+        while (j < m && hay[i + j] == needle[j]) j++;
+        if (j == m) return 1;
+    }
+    return 0;
+}
+/* Copies the next whitespace-separated token; returns NULL at end of input. */
+static const char *next_tok(const char **pp, char *dst, int cap) {
+    const char *p = *pp;
+    while (*p == ' ') p++;
+    if (!*p) { *pp = p; return 0; }
+    int i = 0;
+    while (*p && *p != ' ' && i < cap - 1) dst[i++] = *p++;
+    dst[i] = 0;
+    while (*p == ' ') p++;
+    *pp = p;
+    return dst;
+}
 
 static char cwd[128] = "/ram";
 static char history[MAX_HISTORY][LINE_MAX];
 static int history_count = 0, history_next = 0, hist_cursor = 0;
+/* Per-depth directory listing space shared by tree/find/rm -r recursion. */
+static char tree_entries[6][32 * sizeof(sys_dirent_t)];
 
 static void save_history(const char *line) {
     if (line[0] == 0) return;
+    if (history_count && streq(line, history[(history_next - 1 + MAX_HISTORY) % MAX_HISTORY])) {
+        hist_cursor = 0;
+        return; /* do not store consecutive duplicates */
+    }
     scpy(history[history_next], line, LINE_MAX);
     history_next = (history_next + 1) % MAX_HISTORY;
     if (history_count < MAX_HISTORY) history_count++;
@@ -99,6 +157,16 @@ static void resolve(const char *in, char *out, int cap) {
     }
 }
 
+/* ---------------------------------------------------------------- line edit */
+
+#define K_UP    -1
+#define K_DOWN  -2
+#define K_LEFT  -3
+#define K_RIGHT -4
+#define K_HOME  -5
+#define K_END   -6
+#define K_DEL   -7
+
 static char read_ch(void) {
     char cbuf[1];
     for (;;) {
@@ -107,76 +175,230 @@ static char read_ch(void) {
     }
 }
 
-static void read_line(char *buf, int cap) {
-    int len = 0;
-    hist_cursor = 0; /* 0 = newest, 1 = one entry back, ... */
+static void redraw(const char *prompt, const char *buf, int len, int pos);
+
+static const char *command_names[] = {
+    "help", "clear", "echo", "version", "uname", "ls", "cd", "pwd", "cat",
+    "head", "tail", "grep", "wc", "hexdump", "stat", "tree", "cp", "mv",
+    "mkdir", "touch", "rm", "history", "ps", "free", "mount", "uptime",
+    "date", "sleep", "reboot", "shutdown", "dmesg", "hostname", "lspci",
+    "find", "seq", "which", "time", "more", "sort", 0
+};
+
+/* Tab completion for the command name at the start of the line. */
+static void complete_cmd(const char *prompt, char *buf, int *lenp, int *posp, int cap) {
+    int len = *lenp, pos = *posp;
+    if (pos != len || len == 0) return;
+    for (int i = 0; i < len; i++) if (buf[i] == ' ') return;
+
+    const char *first = 0;
+    int matches = 0, common = 0;
+    for (int i = 0; command_names[i]; i++) {
+        const char *name = command_names[i];
+        int j = 0;
+        while (j < len && name[j] == buf[j]) j++;
+        if (j < len) continue;
+        if (!matches) { first = name; common = slen(name); }
+        else { int k = 0; while (k < common && first[k] == name[k]) k++; common = k; }
+        matches++;
+    }
+    if (!matches) return;
+
+    if (matches == 1) {
+        while (len < slen(first) && len + 1 < cap) { buf[len] = first[len]; len++; }
+        if (len + 1 < cap) buf[len++] = ' ';
+        buf[len] = 0;
+        *lenp = len; *posp = len;
+        redraw(prompt, buf, len, len);
+        return;
+    }
+    if (common > len) {
+        while (len < common && len + 1 < cap) { buf[len] = first[len]; len++; }
+        buf[len] = 0;
+        *lenp = len; *posp = len;
+        redraw(prompt, buf, len, len);
+        return;
+    }
+    /* Ambiguous: show all candidates, then redraw the input line. */
+    out("\n");
+    for (int i = 0; command_names[i]; i++) {
+        const char *name = command_names[i];
+        int j = 0;
+        while (j < len && name[j] == buf[j]) j++;
+        if (j < len) continue;
+        out(name); out("  ");
+    }
+    out("\n");
+    redraw(prompt, buf, len, pos);
+}
+
+static void redraw(const char *prompt, const char *buf, int len, int pos) {
+    out("\r");
+    out(prompt);
+    for (int i = 0; i < len; i++) out_ch(buf[i]);
+    out("\x1b[J"); /* erase leftovers from a previously longer line */
+    for (int i = len; i > pos; i--) out_ch('\b');
+}
+
+static void read_line(const char *prompt, char *buf, int cap) {
+    int len = 0, pos = 0;
+    hist_cursor = 0;
+    buf[0] = 0;
+    out(prompt);
     for (;;) {
-        char c = read_ch();
-        /* Serial terminals send arrow keys as ESC [ A/B. */
-        if (c == 27) {
-            char a = read_ch();
-            if (a != '[') continue;
-            char b = read_ch();
-            if (b == 'A') c = KEY_HISTORY_UP;
-            else if (b == 'B') c = KEY_HISTORY_DOWN;
-            else continue;
+        int k = (unsigned char)read_ch();
+        if (k == 27) { /* ESC: decode terminal key sequences */
+            int a = (unsigned char)read_ch();
+            if (a == '[') {
+                int b = (unsigned char)read_ch();
+                if (b >= '0' && b <= '9') {
+                    int num = b - '0', d;
+                    do {
+                        d = (unsigned char)read_ch();
+                        if (d >= '0' && d <= '9') num = num * 10 + (d - '0');
+                    } while (d >= '0' && d <= '9');
+                    if (d != '~') continue;
+                    if (num == 1) k = K_HOME;
+                    else if (num == 3) k = K_DEL;
+                    else if (num == 4) k = K_END;
+                    else continue;
+                } else if (b == 'A') k = K_UP;
+                else if (b == 'B') k = K_DOWN;
+                else if (b == 'C') k = K_RIGHT;
+                else if (b == 'D') k = K_LEFT;
+                else if (b == 'H') k = K_HOME;
+                else if (b == 'F') k = K_END;
+                else continue;
+            } else if (a == 'O') {
+                int b = (unsigned char)read_ch();
+                if (b == 'H') k = K_HOME;
+                else if (b == 'F') k = K_END;
+                else continue;
+            } else continue;
         }
-        if (c == KEY_HISTORY_UP || c == KEY_HISTORY_DOWN) {
+        if (k == KEY_HISTORY_UP) k = K_UP;
+        else if (k == KEY_HISTORY_DOWN) k = K_DOWN;
+
+        if (k == K_UP || k == K_DOWN) {
             if (!history_count) continue;
-            /* hist_cursor: 0 = current line, 1 = newest entry, ... */
-            if (c == KEY_HISTORY_UP) {
-                if (hist_cursor < history_count) hist_cursor++;
-            } else {
-                if (hist_cursor > 0) hist_cursor--;
-            }
-            /* erase current line and redraw the recalled one */
-            out("\r");
-            for (int i = 0; i < len; i++) out(" ");
-            out("\r");
+            if (k == K_UP) { if (hist_cursor < history_count) hist_cursor++; }
+            else { if (hist_cursor > 0) hist_cursor--; }
             len = 0;
             if (hist_cursor > 0) {
                 int idx = (history_next - hist_cursor + MAX_HISTORY) % MAX_HISTORY;
                 const char *h = history[idx];
-                while (h[len] && len + 1 < cap) {
-                    buf[len] = h[len];
-                    out_ch(buf[len]);
-                    len++;
-                }
+                while (h[len] && len + 1 < cap) { buf[len] = h[len]; len++; }
             }
-        } else if (c == '\b' || c == 127) {
-            if (len > 0) { len--; out("\b \b"); }
-        } else if (c == '\n' || c == '\r') {
+            buf[len] = 0;
+            pos = len;
+            redraw(prompt, buf, len, pos);
+        } else if (k == K_LEFT) {
+            if (pos > 0) { pos--; out_ch('\b'); }
+        } else if (k == K_RIGHT) {
+            if (pos < len) { out_ch(buf[pos]); pos++; }
+        } else if (k == K_HOME) {
+            while (pos > 0) { out_ch('\b'); pos--; }
+        } else if (k == K_END) {
+            while (pos < len) { out_ch(buf[pos]); pos++; }
+        } else if (k == K_DEL) {
+            if (pos < len) {
+                for (int i = pos; i < len - 1; i++) buf[i] = buf[i + 1];
+                len--;
+                redraw(prompt, buf, len, pos);
+            }
+        } else if (k == '\t') {
+            complete_cmd(prompt, buf, &len, &pos, cap);
+        } else if (k == '\b' || k == 127) {
+            if (pos > 0) {
+                for (int i = pos - 1; i < len - 1; i++) buf[i] = buf[i + 1];
+                len--; pos--;
+                redraw(prompt, buf, len, pos);
+            }
+        } else if (k == 3) { /* Ctrl+C: cancel the line */
+            out("^C\n");
+            buf[0] = 0;
+            return;
+        } else if (k == 12) { /* Ctrl+L: clear and redraw */
+            sys0(SYS_CLEAR);
+            redraw(prompt, buf, len, pos);
+        } else if (k == 21) { /* Ctrl+U: kill before cursor */
+            for (int i = pos; i < len; i++) buf[i - pos] = buf[i];
+            len -= pos; pos = 0;
+            redraw(prompt, buf, len, pos);
+        } else if (k == 11) { /* Ctrl+K: kill after cursor */
+            len = pos;
+            redraw(prompt, buf, len, pos);
+        } else if (k == 23) { /* Ctrl+W: kill previous word */
+            int i = pos;
+            while (i > 0 && buf[i - 1] == ' ') i--;
+            while (i > 0 && buf[i - 1] != ' ') i--;
+            int n = pos - i;
+            for (int j = i; j + n < len; j++) buf[j] = buf[j + n];
+            len -= n; pos = i;
+            redraw(prompt, buf, len, pos);
+        } else if (k == 1) { /* Ctrl+A */
+            while (pos > 0) { out_ch('\b'); pos--; }
+        } else if (k == 5) { /* Ctrl+E */
+            while (pos < len) { out_ch(buf[pos]); pos++; }
+        } else if (k == '\n' || k == '\r') {
             out("\n");
             buf[len] = 0;
             save_history(buf);
             return;
-        } else if (c >= 32 && c < 127 && len + 1 < cap) {
-            buf[len++] = c;
-            hist_cursor = 0;
-            out_ch(c);
+        } else if (k >= 32 && k < 127 && len + 1 < cap) {
+            for (int i = len; i > pos; i--) buf[i] = buf[i - 1];
+            buf[pos++] = (char)k;
+            len++;
+            redraw(prompt, buf, len, pos);
         }
     }
 }
 
+/* ---------------------------------------------------------------- commands */
+
 static void cmd_help(void) {
     out("Commands:\n"
-        "  help      - show this help\n"
-        "  clear     - clear screen\n"
-        "  echo      - print arguments\n"
-        "  version   - show OS version\n"
-        "  uname     - show system info\n"
-        "  ls [dir]  - list directory\n"
-        "  cd <dir>  - change directory\n"
-        "  pwd       - print working directory\n"
-        "  cat <f>   - show file contents\n"
-        "  mkdir <d> - create directory\n"
-        "  touch <f> - create empty file\n"
-        "  rm <f>    - remove file or empty directory\n"
-        "  ps        - list processes\n"
-        "  free      - show memory usage\n"
-        "  mount     - show mounts\n"
-        "  reboot    - reboot the system\n"
-        "  shutdown  - power off\n");
+        "  help        - show this help\n"
+        "  clear       - clear screen\n"
+        "  echo <text> - print arguments\n"
+        "  version     - show OS version\n"
+        "  uname       - show system info\n"
+        "  ls [dir]    - list directory\n"
+        "  cd <dir>    - change directory\n"
+        "  pwd         - print working directory\n"
+        "  cat <f>     - show file contents\n"
+        "  head <f>    - first 10 lines (-n N for count)\n"
+        "  tail <f>    - last 10 lines (-n N for count)\n"
+        "  grep <p> <f> - print lines matching pattern\n"
+        "  wc <f>      - count lines, words, bytes\n"
+        "  hexdump <f> - hex + ASCII dump\n"
+        "  stat <f>    - show file metadata\n"
+        "  tree [dir]  - recursive directory tree\n"
+        "  find <d> [n] - list paths under a directory\n"
+        "  cp <src> <dst> - copy file\n"
+        "  mv <src> <dst> - rename or move\n"
+        "  mkdir <d>   - create directory\n"
+        "  touch <f>   - create empty file\n"
+        "  rm <f>      - remove file or empty directory\n"
+        "  rm -r <d>   - remove directory recursively\n"
+        "  history     - show command history\n"
+        "  ps          - list processes\n"
+        "  free        - show memory usage\n"
+        "  mount       - show mounts\n"
+        "  uptime      - time since boot\n"
+        "  date        - show RTC date and time\n"
+        "  sleep <s>   - wait for seconds\n"
+        "  more <f>    - page through a file\n"
+        "  sort [-u] <f> - sort lines (-u removes duplicates)\n"
+        "  seq <n>     - print numbers 1..n\n"
+        "  which <c>   - check whether a command exists\n"
+        "  time <cmd>  - measure how long a command takes\n"
+        "  cmd > file  - write output to a file (>> appends)\n"
+        "  dmesg       - show the kernel boot log\n"
+        "  hostname    - show the system hostname\n"
+        "  lspci       - list PCI devices\n"
+        "  reboot      - reboot the system\n"
+        "  shutdown    - power off\n");
 }
 
 static void cmd_ls(const char *arg) {
@@ -184,7 +406,7 @@ static void cmd_ls(const char *arg) {
     resolve(arg, path, sizeof(path));
     static char entries[64 * sizeof(sys_dirent_t)];
     long n = sys3(SYS_LIST, (long)path, (long)entries, sizeof(entries));
-    if (n < 0) { err("ls: cannot access "); err(arg ? arg : "."); err("\n"); return; }
+    if (n < 0) { err("ls: cannot access "); err(arg && arg[0] ? arg : "."); err("\n"); return; }
     if (n == 0) return;
     sys_dirent_t *e = (sys_dirent_t*)entries;
     for (long i = 0; i < n; i++) {
@@ -233,13 +455,354 @@ static void cmd_create(const char *arg, int dir) {
     if (r != 0) { err(dir ? "mkdir: failed: " : "touch: failed: "); err(arg); err("\n"); }
 }
 
+static void rm_rec(const char *path, int depth) {
+    if (depth > 5) return;
+    long n = sys3(SYS_LIST, (long)path, (long)tree_entries[depth], sizeof(tree_entries[depth]));
+    if (n >= 0) {
+        sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
+        for (long i = 0; i < n; i++) {
+            char child[160];
+            scpy(child, path, sizeof(child));
+            int l = slen(child);
+            if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
+            scpy(child + l, e[i].name, sizeof(child) - l);
+            if (e[i].type == CFS_T_DIR) rm_rec(child, depth + 1);
+            sys1(SYS_UNLINK, (long)child);
+        }
+    }
+    sys1(SYS_UNLINK, (long)path);
+}
+
 static void cmd_rm(const char *arg) {
     if (!arg || !arg[0]) { err("rm: missing name\n"); return; }
+    int recursive = 0;
+    if (starts(arg, "-r ")) {
+        recursive = 1;
+        arg += 3;
+        while (*arg == ' ') arg++;
+    } else if (streq(arg, "-r")) { err("rm: missing name\n"); return; }
     char path[160];
     resolve(arg, path, sizeof(path));
+    if (recursive) { rm_rec(path, 0); return; }
     long r = sys1(SYS_UNLINK, (long)path);
     if (r == -1) { err("rm: not found: "); err(arg); err("\n"); }
     else if (r == -2) { err("rm: directory not empty: "); err(arg); err("\n"); }
+}
+
+static void cmd_stat(const char *arg) {
+    if (!arg || !arg[0]) { err("stat: missing file name\n"); return; }
+    char path[160];
+    resolve(arg, path, sizeof(path));
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0) {
+        err("stat: cannot stat "); err(arg); err("\n");
+        return;
+    }
+    out("  file: "); out(path); out("\n");
+    out("  type: "); out(st.type == CFS_T_DIR ? "directory" : "file"); out("\n");
+    out("  size: "); outnum(st.size); out("\n");
+    out("  mode: "); outoct(st.perms); out("\n");
+}
+
+static void cmd_cp(const char *arg, int move) {
+    char tok[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, tok, sizeof(tok))) {
+        err(move ? "mv: missing source\n" : "cp: missing source\n");
+        return;
+    }
+    char src[160], srcname[LINE_MAX];
+    scpy(srcname, tok, sizeof(srcname));
+    resolve(tok, src, sizeof(src));
+    if (!next_tok(&p, tok, sizeof(tok))) {
+        err(move ? "mv: missing destination\n" : "cp: missing destination\n");
+        return;
+    }
+    char dst[160];
+    resolve(tok, dst, sizeof(dst));
+
+    if (move) {
+        long r = sys2(SYS_RENAME, (long)src, (long)dst);
+        if (r == 0) return;
+        if (r == -1) { err("mv: not found: "); err(srcname); err("\n"); }
+        else if (r == -2) { err("mv: destination exists: "); err(tok); err("\n"); }
+        else { err("mv: failed\n"); }
+        return;
+    }
+
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)src, (long)buf, sizeof(buf));
+    if (n < 0) { err("cp: cannot read "); err(srcname); err("\n"); return; }
+    if (sys3(SYS_WRITEFILE, (long)dst, (long)buf, n) < 0)
+        err("cp: cannot write destination\n");
+}
+
+static void cmd_wc(const char *arg) {
+    if (!arg || !arg[0]) { err("wc: missing file name\n"); return; }
+    char path[160];
+    resolve(arg, path, sizeof(path));
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
+    if (n < 0) { err("wc: cannot read "); err(arg); err("\n"); return; }
+    long lines = 0, words = 0;
+    int inword = 0;
+    for (long i = 0; i < n; i++) {
+        char c = buf[i];
+        if (c == '\n') lines++;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') inword = 0;
+        else if (!inword) { inword = 1; words++; }
+    }
+    outnum(lines); out(" "); outnum(words); out(" "); outnum(n); out(" "); out(arg); out("\n");
+}
+
+static void cmd_headtail(const char *arg, int tail) {
+    char toks[3][LINE_MAX];
+    int nt = 0;
+    const char *p = arg;
+    while (nt < 3 && next_tok(&p, toks[nt], LINE_MAX)) nt++;
+    const char *who = tail ? "tail" : "head";
+    if (nt == 0) { err(who); err(": missing file name\n"); return; }
+    int count = 10;
+    const char *file = toks[0];
+    if (nt >= 2 && streq(toks[0], "-n")) {
+        count = atoi_(toks[1]);
+        if (nt < 3) { err(who); err(": missing file name\n"); return; }
+        file = toks[2];
+    } else if (nt >= 2 && toks[0][0] == '-' && toks[0][1] >= '0' && toks[0][1] <= '9') {
+        count = atoi_(toks[0] + 1);
+        file = toks[1];
+    }
+    if (count < 0) count = 0;
+
+    char path[160];
+    resolve(file, path, sizeof(path));
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
+    if (n < 0) { err(who); err(": cannot read "); err(file); err("\n"); return; }
+
+    if (!tail) {
+        long i = 0; int printed = 0;
+        while (i < n && printed < count) {
+            char c = buf[i++];
+            out_ch(c);
+            if (c == '\n') printed++;
+        }
+        if (i > 0 && buf[i-1] != '\n') out("\n");
+    } else {
+        long total = 0;
+        for (long i = 0; i < n; i++) if (buf[i] == '\n') total++;
+        if (n > 0 && buf[n-1] != '\n') total++;
+        long skip = total > count ? total - count : 0;
+        long i = 0, line = 0;
+        while (i < n && line < skip) { if (buf[i] == '\n') line++; i++; }
+        for (long j = i; j < n; j++) out_ch(buf[j]);
+        if (n > 0 && buf[n-1] != '\n') out("\n");
+    }
+}
+
+static void cmd_grep(const char *arg) {
+    char pat[LINE_MAX], file[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, pat, sizeof(pat)) || !next_tok(&p, file, sizeof(file))) {
+        err("usage: grep <pattern> <file>\n");
+        return;
+    }
+    char path[160];
+    resolve(file, path, sizeof(path));
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
+    if (n < 0) { err("grep: cannot read "); err(file); err("\n"); return; }
+    long i = 0, lineno = 1;
+    while (i < n) {
+        long start = i;
+        while (i < n && buf[i] != '\n') i++;
+        long endline = i;
+        if (i < n) i++;
+        if (contains_n(buf + start, endline - start, pat)) {
+            outnum(lineno); out(": ");
+            for (long j = start; j < endline; j++) out_ch(buf[j]);
+            out("\n");
+        }
+        lineno++;
+    }
+}
+
+static int tree_budget;
+static void tree_rec(const char *path, int depth) {
+    if (depth >= 6 || tree_budget <= 0) return;
+    long n = sys3(SYS_LIST, (long)path, (long)tree_entries[depth], sizeof(tree_entries[depth]));
+    if (n < 0) return;
+    sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
+    for (long i = 0; i < n && tree_budget > 0; i++) {
+        for (int k = 0; k < depth; k++) out("  ");
+        out(e[i].name);
+        if (e[i].type == CFS_T_DIR) {
+            out("/\n");
+            tree_budget--;
+            char child[160];
+            scpy(child, path, sizeof(child));
+            int l = slen(child);
+            if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
+            scpy(child + l, e[i].name, sizeof(child) - l);
+            tree_rec(child, depth + 1);
+        } else {
+            out("  "); outnum(e[i].size); out("\n");
+            tree_budget--;
+        }
+    }
+}
+static void cmd_tree(const char *arg) {
+    char path[160];
+    resolve(arg, path, sizeof(path));
+    out(path); out("\n");
+    tree_budget = 200;
+    tree_rec(path, 1);
+}
+
+static void find_rec(const char *path, const char *needle, int depth) {
+    if (depth > 5) return;
+    long n = sys3(SYS_LIST, (long)path, (long)tree_entries[depth], sizeof(tree_entries[depth]));
+    if (n < 0) return;
+    sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
+    for (long i = 0; i < n; i++) {
+        char child[160];
+        scpy(child, path, sizeof(child));
+        int l = slen(child);
+        if (l > 0 && child[l-1] != '/') { child[l++] = '/'; child[l] = 0; }
+        scpy(child + l, e[i].name, sizeof(child) - l);
+        if (!needle[0] || contains_n(child, slen(child), needle)) { out(child); out("\n"); }
+        if (e[i].type == CFS_T_DIR) find_rec(child, needle, depth + 1);
+    }
+}
+
+static void cmd_find(const char *arg) {
+    char tok[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, tok, sizeof(tok))) { err("usage: find <dir> [name]\n"); return; }
+    char root[160];
+    resolve(tok, root, sizeof(root));
+    char needle[LINE_MAX] = "";
+    next_tok(&p, needle, sizeof(needle));
+    out(root); out("\n");
+    find_rec(root, needle, 1);
+}
+
+static void cmd_more(const char *arg) {
+    if (!arg || !arg[0]) { err("more: missing file name\n"); return; }
+    char path[160];
+    resolve(arg, path, sizeof(path));
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf) - 1);
+    if (n < 0) { err("more: cannot read "); err(arg); err("\n"); return; }
+    long i = 0;
+    int lines = 0;
+    while (i < n) {
+        char c = buf[i++];
+        out_ch(c);
+        if (c != '\n') continue;
+        if (++lines >= 22 && i < n) {
+            out("-- more --");
+            char k;
+            do { k = read_ch(); } while (k == 0);
+            out("\r          \r");
+            if (k == 'q' || k == 3) return;
+            lines = 0;
+        }
+    }
+}
+
+static int line_cmp(const char *a, int la, const char *b, int lb) {
+    int i = 0;
+    while (i < la && i < lb) {
+        if (a[i] != b[i]) return (int)(unsigned char)a[i] - (int)(unsigned char)b[i];
+        i++;
+    }
+    return la - lb;
+}
+
+/* sort [-u] <file>: sorts lines, -u also removes duplicates. */
+static void cmd_sort(const char *arg) {
+    int unique = 0;
+    const char *file = arg;
+    if (starts(arg, "-u ")) { unique = 1; file = arg + 3; while (*file == ' ') file++; }
+    if (!file || !file[0]) { err("sort: missing file name\n"); return; }
+    char path[160];
+    resolve(file, path, sizeof(path));
+    static char buf[3072];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
+    if (n < 0) { err("sort: cannot read "); err(file); err("\n"); return; }
+
+    static int offs[512], lens[512];
+    int count = 0;
+    long i = 0;
+    while (i < n && count < 512) {
+        long s0 = i;
+        while (i < n && buf[i] != '\n') i++;
+        offs[count] = (int)s0;
+        lens[count] = (int)(i - s0);
+        count++;
+        if (i < n) i++;
+    }
+    /* insertion sort by line content */
+    for (int a = 1; a < count; a++) {
+        int o = offs[a], l = lens[a];
+        int b = a - 1;
+        while (b >= 0 && line_cmp(buf + offs[b], lens[b], buf + o, l) > 0) {
+            offs[b + 1] = offs[b];
+            lens[b + 1] = lens[b];
+            b--;
+        }
+        offs[b + 1] = o;
+        lens[b + 1] = l;
+    }
+    for (int a = 0; a < count; a++) {
+        if (unique && a > 0 &&
+            line_cmp(buf + offs[a], lens[a], buf + offs[a - 1], lens[a - 1]) == 0) continue;
+        for (int j = 0; j < lens[a]; j++) out_ch(buf[offs[a] + j]);
+        out("\n");
+    }
+}
+
+static void cmd_seq(const char *arg) {
+    long n = atoi_(arg);
+    if (n > 10000) n = 10000;
+    for (long i = 1; i <= n; i++) { outnum(i); out("\n"); }
+}
+
+static int known_command(const char *name) {
+    for (int i = 0; command_names[i]; i++)
+        if (streq(command_names[i], name)) return 1;
+    return 0;
+}
+
+static void cmd_hexdump(const char *arg) {
+    if (!arg || !arg[0]) { err("hexdump: missing file name\n"); return; }
+    char path[160];
+    resolve(arg, path, sizeof(path));
+    static unsigned char buf[1024];
+    long n = sys3(SYS_READFILE, (long)path, (long)buf, sizeof(buf));
+    if (n < 0) { err("hexdump: cannot read "); err(arg); err("\n"); return; }
+    for (long off = 0; off < n; off += 16) {
+        outhex((unsigned long)off, 8); out("  ");
+        for (int i = 0; i < 16; i++) {
+            if (off + i < n) outhex(buf[off + i], 2); else out("  ");
+            out_ch(' ');
+        }
+        out(" |");
+        for (int i = 0; i < 16 && off + i < n; i++) {
+            unsigned char c = buf[off + i];
+            out_ch(c >= 32 && c < 127 ? (char)c : '.');
+        }
+        out("|\n");
+    }
+}
+
+static void cmd_history(void) {
+    int start = history_count < MAX_HISTORY ? 0 : history_next;
+    for (int i = 0; i < history_count; i++) {
+        int idx = (start + i) % MAX_HISTORY;
+        out("  "); outnum(i + 1); out("  "); out(history[idx]); out("\n");
+    }
 }
 
 static void cmd_ps(void) {
@@ -275,7 +838,64 @@ static void cmd_mount(void) {
     if (n > 0) { buf[n] = 0; out(buf); }
 }
 
-static void run(const char *line) {
+static void cmd_uptime(void) {
+    long s = (long)(sys0(SYS_UPTIME) / 1000);
+    long m = s / 60, h = m / 60, d = h / 24;
+    out("up "); outnum(d); out("d ");
+    pad2(h % 24); out(":"); pad2(m % 60); out(":"); pad2(s % 60); out("\n");
+}
+
+static void cmd_date(void) {
+    static sys_time_t t;
+    if (sys1(SYS_TIME, (long)&t) != 0) { err("date: RTC unavailable\n"); return; }
+    outnum(t.year); out("-"); pad2(t.month); out("-"); pad2(t.day); out(" ");
+    pad2(t.hour); out(":"); pad2(t.minute); out(":"); pad2(t.second); out("\n");
+}
+
+static void cmd_sleep(const char *arg) {
+    if (!arg || !arg[0]) { err("sleep: missing seconds\n"); return; }
+    long secs = atoi_(arg);
+    if (secs > 0) sys1(SYS_SLEEP, secs * 1000);
+}
+
+static void cmd_dmesg(void) {
+    static char buf[512];
+    long off = 0;
+    for (;;) {
+        long n = sys3(SYS_LOGREAD, (long)buf, sizeof(buf), off);
+        if (n <= 0) break;
+        for (long i = 0; i < n; i++) out_ch(buf[i]);
+        off += n;
+        if (n < (long)sizeof(buf)) break;
+    }
+}
+
+static void cmd_hostname(void) {
+    static char name[64];
+    long n = sys3(SYS_HOSTNAME, 0, (long)name, sizeof(name) - 1);
+    if (n < 0) { err("hostname: failed\n"); return; }
+    name[n] = 0;
+    out(name); out("\n");
+}
+
+static void cmd_lspci(void) {
+    static sys_pciinfo_t list[32];
+    long n = sys2(SYS_PCI, (long)list, sizeof(list));
+    if (n < 0) { err("lspci: failed\n"); return; }
+    for (long i = 0; i < n; i++) {
+        outhex(list[i].bus, 2); out(":"); outhex(list[i].slot, 2);
+        out("."); outnum(list[i].func); out("  ");
+        outhex(list[i].vendor, 4); out(":"); outhex(list[i].device, 4);
+        out("  class "); outhex(list[i].classc, 2); out(":");
+        outhex(list[i].subclass, 2);
+        if (list[i].prog) { out(":"); outhex(list[i].prog, 2); }
+        out("\n");
+    }
+}
+
+static void run(const char *line);
+
+static void run_cmd(const char *line) {
     char cmd[LINE_MAX];
     const char *p = line;
     while (*p == ' ') p++;
@@ -294,15 +914,97 @@ static void run(const char *line) {
     else if (streq(cmd, "cd")) cmd_cd(arg);
     else if (streq(cmd, "pwd")) { out(cwd); out("\n"); }
     else if (streq(cmd, "cat")) cmd_cat(arg);
+    else if (streq(cmd, "head")) cmd_headtail(arg, 0);
+    else if (streq(cmd, "tail")) cmd_headtail(arg, 1);
+    else if (streq(cmd, "grep")) cmd_grep(arg);
+    else if (streq(cmd, "wc")) cmd_wc(arg);
+    else if (streq(cmd, "hexdump")) cmd_hexdump(arg);
+    else if (streq(cmd, "stat")) cmd_stat(arg);
+    else if (streq(cmd, "tree")) cmd_tree(arg);
+    else if (streq(cmd, "find")) cmd_find(arg);
+    else if (streq(cmd, "more")) cmd_more(arg);
+    else if (streq(cmd, "sort")) cmd_sort(arg);
+    else if (streq(cmd, "seq")) cmd_seq(arg);
+    else if (streq(cmd, "which")) {
+        if (!arg[0]) err("which: missing command\n");
+        else if (known_command(arg)) { out(arg); out(": shell built-in\n"); }
+        else { err(arg); err(": not found\n"); }
+    }
+    else if (streq(cmd, "time")) {
+        long t0 = (long)sys0(SYS_UPTIME);
+        run(arg);
+        long t1 = (long)sys0(SYS_UPTIME);
+        out("real "); outnum(t1 - t0); out(" ms\n");
+    }
+    else if (streq(cmd, "cp")) cmd_cp(arg, 0);
+    else if (streq(cmd, "mv")) cmd_cp(arg, 1);
     else if (streq(cmd, "mkdir")) cmd_create(arg, 1);
     else if (streq(cmd, "touch")) cmd_create(arg, 0);
     else if (streq(cmd, "rm")) cmd_rm(arg);
+    else if (streq(cmd, "history")) cmd_history();
     else if (streq(cmd, "ps")) cmd_ps();
     else if (streq(cmd, "free")) cmd_free();
     else if (streq(cmd, "mount")) cmd_mount();
+    else if (streq(cmd, "uptime")) cmd_uptime();
+    else if (streq(cmd, "date")) cmd_date();
+    else if (streq(cmd, "sleep")) cmd_sleep(arg);
+    else if (streq(cmd, "dmesg")) cmd_dmesg();
+    else if (streq(cmd, "hostname")) cmd_hostname();
+    else if (streq(cmd, "lspci")) cmd_lspci();
     else if (streq(cmd, "reboot")) { out("rebooting...\n"); sys0(SYS_REBOOT); }
     else if (streq(cmd, "shutdown")) { out("shutting down...\n"); sys0(SYS_SHUTDOWN); }
-    else if (cmd[0]) { err("ish: command not found: "); err(cmd); err("\n"); }
+    else if (cmd[0]) {
+        err("ish: command not found: "); err(cmd);
+        err(" (type 'help' for a list of commands)\n");
+    }
+}
+
+/* Runs a line, honouring > and >> output redirection. */
+static void run(const char *line) {
+    char cmdline[LINE_MAX];
+    scpy(cmdline, line, sizeof(cmdline));
+    char *redir = 0;
+    int append = 0;
+    for (char *q = cmdline; *q; q++) {
+        if (*q == '>') { redir = q; append = (q[1] == '>'); break; }
+    }
+    char *target = 0;
+    if (redir) {
+        *redir = 0;
+        int l = slen(cmdline);
+        while (l > 0 && cmdline[l-1] == ' ') cmdline[--l] = 0;
+        target = redir + 1 + append;
+        while (*target == ' ') target++;
+        l = slen(target);
+        while (l > 0 && target[l-1] == ' ') target[--l] = 0;
+        if (!*target) { err("ish: missing redirection target\n"); return; }
+        capture_len = 0;
+        capture_truncated = 0;
+    }
+
+    run_cmd(cmdline);
+
+    if (target) {
+        int n = capture_len;
+        int was_truncated = capture_truncated;
+        capture_len = -1;
+        char path[160];
+        resolve(target, path, sizeof(path));
+        if (append) {
+            static char old[4096];
+            long m = sys3(SYS_READFILE, (long)path, (long)old, sizeof(old));
+            if (m > 0) {
+                if ((long)n + m > (long)sizeof(old)) { err("ish: append result too large\n"); return; }
+                for (int i = 0; i < n; i++) old[m + i] = capture[i];
+                sys3(SYS_WRITEFILE, (long)path, (long)old, m + n);
+            } else {
+                sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
+            }
+        } else {
+            sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
+        }
+        if (was_truncated) err("ish: output truncated at 4096 bytes\n");
+    }
 }
 
 void _start(void) {
@@ -320,8 +1022,7 @@ void _start(void) {
         sys1(SYS_UNLINK, (long)"/ram/tmp/.init_done");
     }
     for (;;) {
-        out("ish-0.1# ");
-        read_line(line, sizeof(line));
+        read_line("ish-0.1# ", line, sizeof(line));
         run(line);
     }
 }

@@ -10,38 +10,13 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
-#define CFS_MAGIC 0x31465343u
-#define CFS_VERSION 1
-#define CFS_MAX_NAME 56
-#define CFS_MAX_FILES 128
-#define CFS_T_FILE 1
-#define CFS_T_DIR  2
-
-typedef struct {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t total_size;
-    uint32_t file_count;
-    uint32_t table_offset;
-    uint32_t data_offset;
-    uint32_t reserved[2];
-} __attribute__((packed)) cfs_super_t;
-
-typedef struct {
-    char name[CFS_MAX_NAME];
-    uint32_t offset;
-    uint32_t size;
-    uint8_t  type;
-    uint8_t  perms;
-    uint16_t reserved;
-    uint32_t checksum;
-} __attribute__((packed)) cfs_disk_entry_t;
+#include "cfs.h"
 
 typedef struct {
     char src[1024];
     char name[CFS_MAX_NAME];
     uint8_t type;
-    uint8_t perms;
+    uint16_t perms;
     uint32_t size;
     uint8_t *data;
 } item_t;
@@ -55,7 +30,7 @@ static uint32_t fnv1a(const uint8_t *data, size_t len) {
     return h;
 }
 
-static void add_item(const char *src, const char *name, uint8_t type, uint8_t perms) {
+static void add_item(const char *src, const char *name, uint8_t type, uint16_t perms) {
     if (item_count >= CFS_MAX_FILES) { fprintf(stderr,"mkcfs: too many files\n"); exit(1); }
     item_t *it = &items[item_count++];
     memset(it,0,sizeof(*it));
@@ -109,10 +84,10 @@ static void walk(const char *root, const char *rel) {
         }
 
         if (S_ISDIR(st.st_mode)) {
-            add_item(child_src, name, CFS_T_DIR, (uint8_t)0755);
+            add_item(child_src, name, CFS_T_DIR, (uint16_t)0755);
             walk(root, child_rel);
         } else if (S_ISREG(st.st_mode)) {
-            uint8_t perms = (uint8_t)((st.st_mode & S_IXUSR) ? 0755 : 0644);
+            uint16_t perms = (uint16_t)((st.st_mode & S_IXUSR) ? 0755 : 0644);
             add_item(child_src, name, CFS_T_FILE, perms);
         }
     }

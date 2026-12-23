@@ -295,6 +295,42 @@ uint64_t syscall_dispatch(void *void_frame) {
         break;
     }
 
+    case SYS_UPTIME:
+        f->rax = timer_ms();
+        break;
+
+    case SYS_SLEEP: {
+        uint64_t target = timer_ticks() + (a1 / 10) + (a1 % 10 ? 1 : 0);
+        while (timer_ticks() < target) __asm__ volatile("sti; hlt; cli");
+        f->rax = 0;
+        break;
+    }
+
+    case SYS_TIME: {
+        if (!user_range_ok(a1, sizeof(sys_time_t))) { f->rax = (uint64_t)-1; break; }
+        int y, mo, d, h, mi, s;
+        if (rtc_read(&y, &mo, &d, &h, &mi, &s) != 0) { f->rax = (uint64_t)-1; break; }
+        sys_time_t *t = (sys_time_t*)(uintptr_t)a1;
+        t->year = y; t->month = mo; t->day = d;
+        t->hour = h; t->minute = mi; t->second = s;
+        f->rax = 0;
+        break;
+    }
+
+    case SYS_PCI: {
+        if (!user_range_ok(a1, a2)) { f->rax = (uint64_t)-1; break; }
+        f->rax = pci_list((sys_pciinfo_t*)(uintptr_t)a1, (int)(a2 / sizeof(sys_pciinfo_t)));
+        break;
+    }
+
+    case SYS_RENAME: {
+        char path2[CFS_MAX_PATH];
+        if (get_path(a1, path, sizeof(path)) != 0 ||
+            get_path(a2, path2, sizeof(path2)) != 0) { f->rax = (uint64_t)-1; break; }
+        f->rax = cfs_rename(path, path2);
+        break;
+    }
+
     case SYS_REBOOT:
         kprintf("[Kernel] Reboot requested\n");
         outb(0x64, 0xFE);
