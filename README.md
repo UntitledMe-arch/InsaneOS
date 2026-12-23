@@ -43,15 +43,15 @@ Required tools:
 Kernel (CFLAGS_KERNEL):
 ```sh
 -std=c17 -O2 -g -Wall -Wextra -Wpedantic -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone
-
+```
 Bootloader (CFLAGS_BOOT):
-```sh
+```
 -std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fPIC -fshort-wchar -mno-red-zone
-
+```
 Userspace (CFLAGS_USER):
 ```sh
 -std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone
-
+```
 Targets:
 
 ```sh
