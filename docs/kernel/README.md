@@ -24,7 +24,7 @@ It consists of three main components:
 
 The system uses 4 KiB memory pages.
 
-See the [Memory.md](Memory) file for more details. 
+See the [Memory](Memory.md) file for more details. 
 ## System Calls
 
 Userspace programs communicate with the kernel through a system call interface.
