@@ -127,6 +127,20 @@ void vmm_init(boot_info_t *bi) {
     map_2mib_range(g_hhdm, 0x100000000ULL, PTE_NX);
     map_2mib_range(0, 0x100000000ULL, PTE_NX);
 
+    /* A framebuffer BAR can live above 4 GiB (64-bit BARs, common on real
+     * hardware at high resolutions). Map the part the HHDM does not cover. */
+    if (bi->fb.base && bi->fb.size) {
+        uint64_t start = bi->fb.base + bi->hhdm_offset;
+        uint64_t end = start + bi->fb.size;
+        uint64_t hhdm_end = bi->hhdm_offset + 0x100000000ULL;
+        if (end > hhdm_end) {
+            uint64_t virt = start > hhdm_end ? start : hhdm_end;
+            virt &= ~0xFFFULL;
+            for (; virt < end; virt += PAGE_SIZE)
+                map_in(kernel_pml4_phys, virt, virt - bi->hhdm_offset, PTE_WRITABLE | PTE_NX);
+        }
+    }
+
     /* Kernel higher-half mapping is executable; everything else above is NX. */
     uint64_t kstart = ALIGN_DOWN(bi->kernel_phys_base, PAGE_SIZE);
     uint64_t kend = ALIGN_UP(bi->kernel_phys_base + bi->kernel_size, PAGE_SIZE);

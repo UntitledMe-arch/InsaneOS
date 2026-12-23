@@ -281,15 +281,13 @@ uint64_t syscall_dispatch(void *void_frame) {
         break;
     }
 
-    case SYS_CLEAR:
-        if (fb_available()) {
-            fb_clear(0x000000);
-        } else {
-            /* Serial console: ANSI clear screen + home cursor. */
-            static const char clr[] = "\x1b[2J\x1b[H";
-            for (const char *p = clr; *p; p++) serial_putc(*p);
-        }
+    case SYS_CLEAR: {
+        /* Both consoles may be active; clear each one that is. */
+        if (fb_available()) fb_clear(0x000000);
+        static const char clr[] = "\x1b[2J\x1b[H";
+        for (const char *p = clr; *p; p++) serial_putc(*p);
         break;
+    }
 
     case SYS_REBOOT:
         kprintf("[Kernel] Reboot requested\n");

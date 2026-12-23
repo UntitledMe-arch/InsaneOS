@@ -18,9 +18,21 @@ static uint32_t cursor_x = 0;
 static uint32_t cursor_y = 0;
 static uint32_t cols = 0;
 static uint32_t rows = 0;
+static int wrap_pending = 0;
 
 #define FONT_W 8
 #define FONT_H 16
+
+/*
+ * Keep the newest line out of the bottom edge. Windows/displays often cannot
+ * show the full framebuffer height, and the line at the very edge is the first
+ * thing to be clipped. The margin is proportional so it behaves the same at
+ * every resolution (about 6% of the height, at least one row).
+ */
+static uint32_t bottom_margin_rows(uint32_t all_rows) {
+    uint32_t m = all_rows / 16;
+    return m ? m : 1;
+}
 
 static inline uint32_t pack_color(uint32_t rgb) {
     uint8_t r = (rgb >> 16) & 0xFF;
@@ -44,7 +56,7 @@ void fb_panic_screen(void) {
 
 static void fb_put_pixel(uint32_t x, uint32_t y, uint32_t rgb) {
     if (x >= fb_width || y >= fb_height) return;
-    fb_ptr[y * fb_pitch + x] = pack_color(rgb);
+    fb_ptr[(size_t)y * fb_pitch + x] = pack_color(rgb);
 }
 
 static void draw_char_cell(uint32_t cx, uint32_t cy, char c, uint32_t fg, uint32_t bg) {
@@ -62,57 +74,130 @@ static void draw_char_cell(uint32_t cx, uint32_t cy, char c, uint32_t fg, uint32
     }
 }
 
+static void fill_rows(uint32_t y0, uint32_t y1, uint32_t rgba) {
+    uint32_t v = pack_color(rgba);
+    if (y1 > fb_height) y1 = fb_height;
+    for (uint32_t y = y0; y < y1; y++) {
+        uint32_t *line = fb_ptr + (size_t)y * fb_pitch;
+        for (uint32_t x = 0; x < fb_pitch; x++) line[x] = v;
+    }
+}
+
 void fb_clear(uint32_t rgb) {
     if (!fb_ready) return;
-    uint32_t v = pack_color(rgb);
-    for (uint32_t y = 0; y < fb_height; y++) {
-        for (uint32_t x = 0; x < fb_width; x++) {
-            fb_ptr[y * fb_pitch + x] = v;
-        }
-    }
+    fill_rows(0, fb_height, rgb);
     cursor_x = 0; cursor_y = 0;
+    wrap_pending = 0;
 }
+
+/* Text area height in pixels; rows is already margin-adjusted. */
+static uint32_t text_height(void) { return rows * FONT_H; }
 
 static void fb_scroll(void) {
     if (!fb_ready) return;
-    uint32_t total_rows_pixels = rows * FONT_H;
-    /* move up by one text row */
-    for (uint32_t y = 0; y < (total_rows_pixels - FONT_H); y++) {
-        uint32_t *dst = &fb_ptr[y * fb_pitch];
-        uint32_t *src = &fb_ptr[(y + FONT_H) * fb_pitch];
-        for (uint32_t x = 0; x < fb_width; x++) dst[x] = src[x];
+    uint32_t area = text_height();
+    if (area < FONT_H) {
+        fill_rows(0, area, bg_color);
+        cursor_y = 0;
+        return;
     }
-    /* clear last row */
-    uint32_t bg = pack_color(bg_color);
-    for (uint32_t y = total_rows_pixels - FONT_H; y < total_rows_pixels && y < fb_height; y++) {
-        for (uint32_t x = 0; x < fb_width; x++) fb_ptr[y * fb_pitch + x] = bg;
+    for (uint32_t y = 0; y + FONT_H < area; y++) {
+        uint32_t *dst = fb_ptr + (size_t)y * fb_pitch;
+        uint32_t *src = fb_ptr + (size_t)(y + FONT_H) * fb_pitch;
+        for (uint32_t x = 0; x < fb_pitch; x++) dst[x] = src[x];
     }
+    fill_rows(area - FONT_H, area, bg_color);
     if (cursor_y > 0) cursor_y--;
+    wrap_pending = 0;
+}
+
+/* Minimal ANSI/VT escape handling so userland escape sequences never render
+ * as garbage. Supports CSI J/K/H/f, cursor moves A-D, and ignores SGR (m). */
+static int ansi_state = 0; /* 0 = normal, 1 = after ESC, 2 = inside CSI */
+static int ansi_param = 0;
+static int ansi_has_param = 0;
+
+static void erase_line(uint32_t row, uint32_t from_col, int whole) {
+    uint32_t start = whole ? 0 : from_col;
+    for (uint32_t cx = start; cx < cols; cx++)
+        draw_char_cell(cx, row, ' ', bg_color, bg_color);
+}
+
+static int ansi_feed(char c) {
+    if (ansi_state == 1) {
+        if (c == '[') { ansi_state = 2; ansi_param = 0; ansi_has_param = 0; }
+        else ansi_state = 0;
+        return 1;
+    }
+    if (ansi_state == 2) {
+        if (c >= '0' && c <= '9') {
+            ansi_param = ansi_param * 10 + (c - '0');
+            if (ansi_param > 1000) ansi_param = 1000;
+            ansi_has_param = 1;
+            return 1;
+        }
+        if (c == ';') { ansi_param = 0; ansi_has_param = 0; return 1; }
+        uint32_t n = ansi_has_param && ansi_param ? (uint32_t)ansi_param : 1;
+        switch (c) {
+            case 'J':
+                if (!ansi_has_param || ansi_param == 2) fb_clear(bg_color);
+                else if (ansi_param == 0) {
+                    erase_line(cursor_y, cursor_x, 0);
+                    for (uint32_t y = cursor_y + 1; y < rows; y++) erase_line(y, 0, 1);
+                }
+                break;
+            case 'K':
+                if (!ansi_has_param || ansi_param == 0) erase_line(cursor_y, cursor_x, 0);
+                else erase_line(cursor_y, 0, 1);
+                break;
+            case 'H': case 'f':
+                cursor_x = 0; cursor_y = 0; wrap_pending = 0;
+                break;
+            case 'A': cursor_y = (cursor_y > n) ? cursor_y - n : 0; break;
+            case 'B': cursor_y += n; if (cursor_y >= rows) cursor_y = rows - 1; break;
+            case 'C': cursor_x += n; if (cursor_x >= cols) cursor_x = cols - 1; break;
+            case 'D': cursor_x = (cursor_x > n) ? cursor_x - n : 0; break;
+            default: break; /* including 'm' (colors) */
+        }
+        ansi_state = 0;
+        return 1;
+    }
+    if (c == 0x1b) { ansi_state = 1; return 1; }
+    return 0;
 }
 
 void fb_putc(char c) {
     if (!fb_ready) return;
+    if (ansi_feed(c)) {
+        while (cursor_y >= rows) fb_scroll();
+        return;
+    }
     if (c == '\n') {
-        cursor_x = 0;
-        cursor_y++;
+        cursor_x = 0; cursor_y++; wrap_pending = 0;
     } else if (c == '\r') {
-        cursor_x = 0;
+        cursor_x = 0; wrap_pending = 0;
     } else if (c == '\b') {
-        if (cursor_x > 0) {
-            cursor_x--;
-            draw_char_cell(cursor_x, cursor_y, ' ', fg_color, bg_color);
-        }
+        if (wrap_pending) wrap_pending = 0;
+        else if (cursor_x > 0) cursor_x--;
+        else if (cursor_y > 0) { cursor_y--; cursor_x = cols - 1; }
+        draw_char_cell(cursor_x, cursor_y, ' ', bg_color, bg_color);
     } else if (c == '\t') {
-        uint32_t next = (cursor_x + 4) & ~3u;
-        while (cursor_x < next && cursor_x < cols) {
-            draw_char_cell(cursor_x, cursor_y, ' ', fg_color, bg_color);
+        uint32_t next = (cursor_x + 8) & ~7u;
+        if (next >= cols) next = cols - 1;
+        while (cursor_x < next) {
+            draw_char_cell(cursor_x, cursor_y, ' ', bg_color, bg_color);
             cursor_x++;
         }
-    } else {
+    } else if (c == '\f') {
+        fb_clear(bg_color);
+    } else if ((unsigned char)c >= 32) {
+        if (wrap_pending) { wrap_pending = 0; cursor_x = 0; cursor_y++; }
+        while (cursor_y >= rows) fb_scroll();
         draw_char_cell(cursor_x, cursor_y, c, fg_color, bg_color);
-        cursor_x++;
+        if (cursor_x + 1 >= cols) wrap_pending = 1;
+        else cursor_x++;
     }
-    if (cursor_x >= cols) { cursor_x = 0; cursor_y++; }
+    /* Other control characters are ignored. */
     while (cursor_y >= rows) fb_scroll();
 }
 
@@ -131,11 +216,14 @@ void fb_init(const boot_info_t *bi) {
     fb_width = bi->fb.width;
     fb_height = bi->fb.height;
     fb_pitch = bi->fb.pixels_per_scanline;
+    if (fb_pitch < fb_width) fb_pitch = fb_width;
     fb_bpp = bi->fb.bpp;
     fb_fmt_bgr = (bi->fb.pixel_format == 1);
 
     cols = fb_width / FONT_W;
-    rows = fb_height / FONT_H;
+    uint32_t all_rows = fb_height / FONT_H;
+    uint32_t margin = bottom_margin_rows(all_rows);
+    rows = all_rows > margin ? all_rows - margin : all_rows;
     if (cols == 0 || rows == 0) { fb_ready = 0; return; }
 
     fb_ready = 1;

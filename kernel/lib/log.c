@@ -45,7 +45,7 @@ int klog_boot_read(size_t offset, char *buf, size_t len) {
 void klog_putc(char c) {
     if (log_len < LOG_BUF_SIZE) log_buf[log_len++] = c;
     if (serial_ready) serial_putc(c);
-    if (fb_mirror && fb_available()) fb_putc(c);
+    if (fb_mirror && fb_available()) { fb_putc(c); fb_flushed = log_len; }
 }
 
 void klog_puts(const char *s) {

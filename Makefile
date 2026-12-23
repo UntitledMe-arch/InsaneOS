@@ -202,7 +202,15 @@ iso: $(ISO)
 # Serial console is wired to the terminal's stdin/stdout, so the boot log and
 # the ISH prompt are interactive: type commands and press Enter.
 QEMU := qemu-system-x86_64
-QEMUFLAGS := -machine q35 -m 256M -vga std -display gtk -monitor none -serial stdio -no-reboot -net none
+# zoom-to-fit scales the guest to the window, so the whole screen (including the
+# last line) stays visible at every resolution instead of the bottom being
+# clipped when the window does not fit the physical display.
+ifeq ($(strip $(or $(DISPLAY),$(WAYLAND_DISPLAY))),)
+QEMU_DISPLAY ?= none
+else
+QEMU_DISPLAY ?= gtk,zoom-to-fit=on
+endif
+QEMUFLAGS := -machine q35 -m 512M -vga std -display $(QEMU_DISPLAY) -monitor none -serial stdio -no-reboot -net none
 
 run: $(ISO)
 	@command -v $(QEMU) >/dev/null 2>&1 || { echo "Missing qemu-system-x86_64"; exit 1; }
