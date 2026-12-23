@@ -8,6 +8,7 @@
 
 #define MAX_HISTORY 16
 #define LINE_MAX 256
+#define MAX_STAGES 4 /* commands per pipeline */
 
 static inline long sys3(long n, long a1, long a2, long a3) {
     long ret;
@@ -221,6 +222,39 @@ static int read_ok(const char *arg, const char *who, long n) {
     else { err("cannot read "); err(arg); }
     err("\n");
     return 0;
+}
+
+/* Output of the previous pipeline stage, used as stdin (see run()). */
+static char pipe_buf[65536];
+static long stdin_len = -1;
+
+/*
+ * Loads a file into filebuf, or the previous pipeline stage when the file
+ * argument is empty or "-". Returns bytes read, a read_file() error, or -3
+ * when there is no file name and no piped input.
+ */
+static long load_input(const char *file) {
+    if ((!file || !file[0] || streq(file, "-")) && stdin_len >= 0) {
+        long n = stdin_len > FILEBUF_MAX ? FILEBUF_MAX : stdin_len;
+        for (long i = 0; i < n; i++) filebuf[i] = pipe_buf[i];
+        return n;
+    }
+    if (!file || !file[0]) return -3;
+    char path[160];
+    resolve(file, path, sizeof(path));
+    return read_file(path);
+}
+
+static const char *input_name(const char *file) {
+    return (file && file[0] && !streq(file, "-")) ? file : "(stdin)";
+}
+
+static void input_err(const char *who, const char *file, long n) {
+    if (n == -3) { err(who); err(": missing file name\n"); return; }
+    err(who); err(": ");
+    if (n == -2) { err("file too large: "); err(file); }
+    else { err("cannot read "); err(file); }
+    err("\n");
 }
 
 /* Text tools refuse to spew raw binary into the terminal. */
@@ -471,6 +505,7 @@ static void cmd_help(void) {
         "  which <c>   - check whether a command exists\n"
         "  time <cmd>  - measure how long a command takes\n"
         "  cmd > file  - write output to a file (>> appends)\n"
+        "  cmd1 | cmd2 - pipe output into the next command\n"
         "  dmesg       - show the kernel boot log\n"
         "  hostname    - show the system hostname\n"
         "  lspci       - list PCI devices\n"
@@ -511,7 +546,12 @@ static char stream[STREAM_MAX];
 
 /* Streams a whole file through out_ch in chunks (no size limit). */
 static void cmd_cat(const char *arg) {
-    if (!arg || !arg[0]) { err("cat: missing file name\n"); return; }
+    if (!arg || !arg[0] || streq(arg, "-")) {
+        if (stdin_len < 0) { err("cat: missing file name\n"); return; }
+        if (capture_len < 0 && looks_binary(pipe_buf, stdin_len)) { binary_note("cat", "(stdin)"); return; }
+        for (long i = 0; i < stdin_len; i++) out_ch(pipe_buf[i]);
+        return;
+    }
     char path[160];
     resolve(arg, path, sizeof(path));
     static sys_dirent_t st;
@@ -636,30 +676,41 @@ static void cmd_cp(const char *arg, int move) {
         err("cp: cannot write destination\n");
 }
 
-static void cmd_wc(const char *arg) {
-    if (!arg || !arg[0]) { err("wc: missing file name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
-    static sys_dirent_t st;
-    if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
-        err("wc: cannot read "); err(arg); err("\n");
-        return;
+static void wc_count(const char *b, long n, long *lines, long *words, int *inword) {
+    for (long i = 0; i < n; i++) {
+        char c = b[i];
+        if (c == '\n') (*lines)++;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') *inword = 0;
+        else if (!*inword) { *inword = 1; (*words)++; }
     }
+}
+
+static void cmd_wc(const char *arg) {
     long lines = 0, words = 0, total = 0;
     int inword = 0;
-    for (;;) {
-        long n = sys4(SYS_READFILE, (long)path, (long)stream, STREAM_MAX, total);
-        if (n <= 0) break;
-        for (long i = 0; i < n; i++) {
-            char c = stream[i];
-            if (c == '\n') lines++;
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') inword = 0;
-            else if (!inword) { inword = 1; words++; }
+    if (!arg || !arg[0] || streq(arg, "-")) {
+        if (stdin_len < 0) { err("wc: missing file name\n"); return; }
+        wc_count(pipe_buf, stdin_len, &lines, &words, &inword);
+        total = stdin_len;
+    } else {
+        char path[160];
+        resolve(arg, path, sizeof(path));
+        static sys_dirent_t st;
+        if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
+            err("wc: cannot read "); err(arg); err("\n");
+            return;
         }
-        total += n;
-        if (n < STREAM_MAX) break;
+        for (;;) {
+            long n = sys4(SYS_READFILE, (long)path, (long)stream, STREAM_MAX, total);
+            if (n <= 0) break;
+            wc_count(stream, n, &lines, &words, &inword);
+            total += n;
+            if (n < STREAM_MAX) break;
+        }
     }
-    outnum(lines); out(" "); outnum(words); out(" "); outnum(total); out(" "); out(arg); out("\n");
+    outnum(lines); out(" "); outnum(words); out(" "); outnum(total);
+    if (arg && arg[0] && !streq(arg, "-")) { out(" "); out(arg); }
+    out("\n");
 }
 
 static void cmd_headtail(const char *arg, int tail) {
@@ -668,25 +719,23 @@ static void cmd_headtail(const char *arg, int tail) {
     const char *p = arg;
     while (nt < 3 && next_tok(&p, toks[nt], LINE_MAX)) nt++;
     const char *who = tail ? "tail" : "head";
-    if (nt == 0) { err(who); err(": missing file name\n"); return; }
     int count = 10;
-    const char *file = toks[0];
-    if (nt >= 2 && streq(toks[0], "-n")) {
-        if (!is_number(toks[1])) { err(who); err(": invalid line count: "); err(toks[1]); err("\n"); return; }
+    const char *file = "";
+    if (nt >= 1 && streq(toks[0], "-n")) {
+        if (nt < 2 || !is_number(toks[1])) { err(who); err(": invalid line count\n"); return; }
         count = atoi_(toks[1]);
-        if (nt < 3) { err(who); err(": missing file name\n"); return; }
-        file = toks[2];
-    } else if (nt >= 2 && toks[0][0] == '-' && is_number(toks[0] + 1)) {
+        if (nt >= 3) file = toks[2];
+    } else if (nt >= 1 && toks[0][0] == '-' && is_number(toks[0] + 1)) {
         count = atoi_(toks[0] + 1);
-        file = toks[1];
+        if (nt >= 2) file = toks[1];
+    } else if (nt >= 1) {
+        file = toks[0];
     }
     if (count < 0) count = 0;
 
-    char path[160];
-    resolve(file, path, sizeof(path));
-    long n = read_file(path);
-    if (!read_ok(file, who, n)) return;
-    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note(who, file); return; }
+    long n = load_input(file);
+    if (n < 0) { input_err(who, file, n); return; }
+    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note(who, input_name(file)); return; }
 
     if (!tail) {
         long i = 0; int printed = 0;
@@ -711,16 +760,16 @@ static void cmd_headtail(const char *arg, int tail) {
 static void cmd_grep(const char *arg) {
     char pat[LINE_MAX], file[LINE_MAX];
     const char *p = arg;
-    if (!next_tok(&p, pat, sizeof(pat)) || !next_tok(&p, file, sizeof(file))) {
-        err("usage: grep <pattern> <file>\n");
+    if (!next_tok(&p, pat, sizeof(pat))) {
+        err("usage: grep <pattern> [file]\n");
         return;
     }
-    char path[160];
-    resolve(file, path, sizeof(path));
-    long n = read_file(path);
-    if (!read_ok(file, "grep", n)) return;
+    file[0] = 0;
+    next_tok(&p, file, sizeof(file));
+    long n = load_input(file);
+    if (n < 0) { input_err("grep", file, n); return; }
     if (looks_binary(filebuf, n)) {
-        if (contains_n(filebuf, n, pat)) { err("Binary file "); err(file); err(" matches\n"); }
+        if (contains_n(filebuf, n, pat)) { err("Binary file "); err(input_name(file)); err(" matches\n"); }
         return;
     }
     long i = 0, lineno = 1;
@@ -819,12 +868,9 @@ static void cmd_find(const char *arg) {
 }
 
 static void cmd_more(const char *arg) {
-    if (!arg || !arg[0]) { err("more: missing file name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
-    long n = read_file(path);
-    if (!read_ok(arg, "more", n)) return;
-    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note("more", arg); return; }
+    long n = load_input(arg);
+    if (n < 0) { input_err("more", arg, n); return; }
+    if (capture_len < 0 && looks_binary(filebuf, n)) { binary_note("more", input_name(arg)); return; }
     long i = 0;
     int lines = 0;
     while (i < n) {
@@ -855,12 +901,9 @@ static int line_cmp(const char *a, int la, const char *b, int lb) {
 static void cmd_sort(const char *arg) {
     int unique = 0;
     const char *file = arg;
-    if (starts(arg, "-u ")) { unique = 1; file = arg + 3; while (*file == ' ') file++; }
-    if (!file || !file[0]) { err("sort: missing file name\n"); return; }
-    char path[160];
-    resolve(file, path, sizeof(path));
-    long n = read_file(path);
-    if (!read_ok(file, "sort", n)) return;
+    if (starts(arg, "-u")) { unique = 1; file = arg + 2; while (*file == ' ') file++; }
+    long n = load_input(file);
+    if (n < 0) { input_err("sort", file, n); return; }
 
     #define SORT_MAX_LINES 2048
     static int offs[SORT_MAX_LINES], lens[SORT_MAX_LINES];
@@ -910,11 +953,8 @@ static int known_command(const char *name) {
 }
 
 static void cmd_hexdump(const char *arg) {
-    if (!arg || !arg[0]) { err("hexdump: missing file name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
-    long n = read_file(path);
-    if (!read_ok(arg, "hexdump", n)) return;
+    long n = load_input(arg);
+    if (n < 0) { input_err("hexdump", arg, n); return; }
     const unsigned char *buf = (const unsigned char*)filebuf;
     for (long off = 0; off < n; off += 16) {
         outhex((unsigned long)off, 8); out("  ");
@@ -1067,7 +1107,7 @@ static void run_cmd(const char *line) {
     }
     else if (streq(cmd, "time")) {
         long t0 = (long)sys0(SYS_UPTIME);
-        run(arg);
+        run_cmd(arg);
         long t1 = (long)sys0(SYS_UPTIME);
         out("real "); outnum(t1 - t0); out(" ms\n");
     }
@@ -1098,6 +1138,8 @@ static void run_cmd(const char *line) {
 static void run(const char *line) {
     char cmdline[LINE_MAX];
     scpy(cmdline, line, sizeof(cmdline));
+
+    /* Output redirection applies to the last stage. */
     char *redir = 0;
     int append = 0;
     for (char *q = cmdline; *q; q++) {
@@ -1113,34 +1155,66 @@ static void run(const char *line) {
         l = slen(target);
         while (l > 0 && target[l-1] == ' ') target[--l] = 0;
         if (!*target) { err("ish: missing redirection target\n"); return; }
-        capture_len = 0;
-        capture_truncated = 0;
     }
 
-    run_cmd(cmdline);
+    /* Split into pipeline stages. */
+    char *stages[MAX_STAGES];
+    int nstages = 0;
+    char *q = cmdline;
+    for (;;) {
+        while (*q == ' ') q++;
+        if (nstages >= MAX_STAGES) { err("ish: too many pipes (max 4)\n"); return; }
+        stages[nstages++] = q;
+        while (*q && *q != '|') q++;
+        if (!*q) break;
+        *q++ = 0;
+        int l = slen(stages[nstages-1]);
+        while (l > 0 && stages[nstages-1][l-1] == ' ') stages[nstages-1][--l] = 0;
+    }
+    for (int i = 0; i < nstages; i++) {
+        if (!stages[i][0]) { err("ish: syntax error near '|'\n"); return; }
+    }
 
-    if (target) {
-        int n = capture_len;
-        int was_truncated = capture_truncated;
-        capture_len = -1;
-        char path[160];
-        resolve(target, path, sizeof(path));
-        if (append) {
-            /* filebuf is free once the command has finished; reuse it. */
-            long m = read_file(path);
-            if (m == -2) { err("ish: append target too large\n"); return; }
-            if (m > 0) {
-                if ((long)n + m > FILEBUF_MAX) { err("ish: append result too large\n"); return; }
-                for (int i = 0; i < n; i++) filebuf[m + i] = capture[i];
-                sys3(SYS_WRITEFILE, (long)path, (long)filebuf, m + n);
+    stdin_len = -1;
+    for (int i = 0; i < nstages; i++) {
+        int last = (i == nstages - 1);
+        if (!last || target) { capture_len = 0; capture_truncated = 0; }
+        else capture_len = -1;
+
+        run_cmd(stages[i]);
+
+        if (!last) {
+            /* Feed this stage's output to the next one. */
+            long n = capture_len;
+            if (capture_truncated) err("ish: pipeline output truncated\n");
+            if (n > (long)sizeof(pipe_buf)) n = (long)sizeof(pipe_buf);
+            for (long j = 0; j < n; j++) pipe_buf[j] = capture[j];
+            stdin_len = n;
+        } else if (target) {
+            int n = capture_len;
+            int was_truncated = capture_truncated;
+            capture_len = -1;
+            char path[160];
+            resolve(target, path, sizeof(path));
+            if (append) {
+                /* filebuf is free once the command has finished; reuse it. */
+                long m = read_file(path);
+                if (m == -2) { err("ish: append target too large\n"); return; }
+                if (m > 0) {
+                    if ((long)n + m > FILEBUF_MAX) { err("ish: append result too large\n"); return; }
+                    for (int k = 0; k < n; k++) filebuf[m + k] = capture[k];
+                    sys3(SYS_WRITEFILE, (long)path, (long)filebuf, m + n);
+                } else {
+                    sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
+                }
             } else {
                 sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
             }
-        } else {
-            sys3(SYS_WRITEFILE, (long)path, (long)capture, n);
+            if (was_truncated) { err("ish: output truncated at "); errnum(CAPTURE_MAX); err(" bytes\n"); }
         }
-        if (was_truncated) { err("ish: output truncated at "); errnum(CAPTURE_MAX); err(" bytes\n"); }
     }
+    stdin_len = -1;
+    capture_len = -1;
 }
 
 void _start(void) {
