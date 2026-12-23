@@ -36,7 +36,7 @@
 /* fd values for SYS_WRITE / SYS_READ */
 #define STDIN_FD  0
 #define STDOUT_FD 1  /* serial + framebuffer */
-#define STDERR_FD 2  /* serial only */
+#define STDERR_FD 2  /* serial + framebuffer, not retained in the boot log */
 
 /* CFS entry type values shared with userspace. */
 #define CFS_T_FILE 1

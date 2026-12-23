@@ -87,8 +87,14 @@ uint64_t syscall_dispatch(void *void_frame) {
         if (!user_range_ok(a2, a3)) { f->rax = (uint64_t)-1; break; }
         const char *s = (const char*)(uintptr_t)a2;
         for (uint64_t i = 0; i < a3; i++) {
-            if (a1 == STDERR_FD) serial_putc(s[i]);
-            else klog_putc(s[i]);
+            if (a1 == STDERR_FD) {
+                /* Errors are not part of the retained boot log, but they must
+                 * still be visible on both consoles. */
+                serial_putc(s[i]);
+                if (fb_available()) fb_putc(s[i]);
+            } else {
+                klog_putc(s[i]);
+            }
         }
         f->rax = (int64_t)a3;
         break;
