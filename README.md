@@ -1,7 +1,6 @@
 # InsaneOS 0.1 (x86_64)
 
-InsaneOS is a custom, independently bootable x86_64 operating system built from scratch.
-
+InsaneOS is a X86_64 Unix-like OS.
 - Firmware: UEFI only (no legacy BIOS)
 - Bootloader: **InBoot** (custom UEFI application)
 - Kernel: custom monolithic x86_64 kernel (higher-half)
@@ -10,12 +9,6 @@ InsaneOS is a custom, independently bootable x86_64 operating system built from 
 - Shell: **ISH** (PID 2)
 - Languages: C17 + x86_64 assembly
 - Toolchain: GCC cross-compiler + GNU binutils (+ `nasm` for a few stubs if needed)
-
-## Boot identity
-
-The OS identifies itself as:
-
-`InsaneOS 0.1 x86_64`
 
 ## Project layout
 
@@ -41,10 +34,23 @@ legacy/              - previous 32-bit BIOS prototype (preserved, not used)
 ## Build (on a host with the proper toolchain)
 
 Required tools:
-- `x86_64-elf-gcc` (or `x86_64-linux-gnu-gcc`) and matching `x86_64-elf-ld`/`objcopy`
+- 'gcc' (main compiler)
 - `nasm`
 - `xorriso` and `mtools` (for ISO creation)
 - `qemu-system-x86_64` and OVMF firmware (for testing)
+
+## GCC Flags  used for building (default)
+Kernel (CFLAGS_KERNEL):
+```sh
+-std=c17 -O2 -g -Wall -Wextra -Wpedantic -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone
+
+Bootloader (CFLAGS_BOOT):
+```sh
+-std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fPIC -fshort-wchar -mno-red-zone
+
+Userspace (CFLAGS_USER):
+```sh
+-std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone
 
 Targets:
 
@@ -71,10 +77,9 @@ The build checks for missing dependencies and fails loudly with a clear message.
 
 ## Notes
 
-- InBoot is silent on success; it only prints on warnings/errors.
 - The system stays in CFS (`/ram`) as the root runtime filesystem.
 - This repository contains the full source and build system. Building/boot-testing requires
-  an x86_64 cross-toolchain and QEMU+OVMF on the host (not bundled in this workspace).
+  gcc and QEMU+OVMF on the host (not bundled in this workspace).
 
 # License
 This project is licensed under the GNU General Public License v3.0 (GPL 3.0)
