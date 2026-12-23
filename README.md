@@ -8,7 +8,7 @@ InsaneOS is a X86_64 Unix-like OS.
 - Init: custom InsaneOS init (PID 1)
 - Shell: **ISH** (PID 2)
 - Languages: C17 + x86_64 assembly
-- Toolchain: GCC cross-compiler + GNU binutils (+ `nasm` for a few stubs if needed)
+- Toolchain: GCC + GNU binutils (+ `nasm` for a few stubs if needed)
 
 ## Project layout
 
@@ -49,12 +49,12 @@ Bootloader (CFLAGS_BOOT):
 -std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fPIC -fshort-wchar -mno-red-zone
 ```
 Userspace (CFLAGS_USER):
-```sh
+```
 -std=c17 -O2 -g -Wall -Wextra -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone
 ```
 Targets:
 
-```sh
+```
 make            # build bootloader, kernel, cfs image, userspace
 make iso        # build bootable UEFI ISO
 make run        # run in QEMU + OVMF
