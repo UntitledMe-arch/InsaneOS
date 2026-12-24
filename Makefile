@@ -127,12 +127,32 @@ check-tools:
 	fi
 
 # Build the pechenkin/menuconfig tools from source (autotools-based).
-# A single make invocation produces both conf and mconf.
-MENUCONFIG_BUILT := scripts/menuconfig/.built
+# scripts/menuconfig is a git submodule; it must be initialized with
+#   git submodule update --init
+# before these targets can work.
+MENUCONFIG_DIR := scripts/menuconfig
+MENUCONFIG_BUILT := $(MENUCONFIG_DIR)/.built
 
-$(MENUCONFIG_BUILT): scripts/menuconfig/configure.ac
-	cd scripts/menuconfig && autoreconf -i && ./configure && $(MAKE)
-	@touch $@
+define MENUCONFIG_BUILD_RECIPE
+	@if [ ! -f "$(MENUCONFIG_DIR)/configure.ac" ]; then \
+		echo ""; \
+		echo "Initializing InsaneOS menuconfig submodule..."; \
+		git submodule update --init $(MENUCONFIG_DIR) 2>/dev/null || true; \
+	fi
+	@if [ ! -f "$(MENUCONFIG_DIR)/configure.ac" ]; then \
+		echo ""; \
+		echo "Error: InsaneOS menuconfig submodule is not initialized."; \
+		echo ""; \
+		echo "  Run:  git submodule update --init"; \
+		echo ""; \
+		exit 1; \
+	fi
+	cd $(MENUCONFIG_DIR) && autoreconf -i && ./configure && $(MAKE)
+	@touch $(MENUCONFIG_BUILT)
+endef
+
+$(MENUCONFIG_BUILT):
+	$(MENUCONFIG_BUILD_RECIPE)
 
 $(CONF) $(MCONF): $(MENUCONFIG_BUILT)
 	@test -f $@
