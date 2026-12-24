@@ -5,5 +5,5 @@ build/
 *.elf
 *.EFI
 github.sh
-.config
-.config.old
+/.config
+/.config.old
