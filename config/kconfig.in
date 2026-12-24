@@ -2,86 +2,228 @@
 # InsaneOS 0.1 configuration
 #
 
+menu "Kernel configuration"
+
 config KERNEL_DEBUG
-	bool "Enable kernel debug output"
-	default n
-	help
-	  Print additional debug messages during boot and runtime.
-	  These go to the serial console only.
+    bool "Enable kernel debug output"
+    default n
+    help
+      Print additional debug messages during boot and runtime.
+      These go to the serial console only.
 
 config MAX_PROCS
-	int "Maximum number of concurrent processes"
-	range 4 64
-	default 16
-	help
-	  Upper bound on the process table size (PID 0..MAX_PROCS-1).
-	  Each entry reserves a kernel stack, so raising this consumes
-	  more memory.
+    int "Maximum number of concurrent processes"
+    range 4 64
+    default 16
+    help
+      Upper bound on the process table size (PID 0..MAX_PROCS-1).
+      Each entry reserves a kernel stack, so raising this consumes
+      more memory.
 
 config CFS_MAX_FILES
-	int "Maximum CFS file entries"
-	range 16 1024
-	default 128
-	help
-	  Maximum number of files/directories the in-memory CFS
-	  filesystem can track at once.
+    int "Maximum CFS file entries"
+    range 16 1024
+    default 128
+    help
+      Maximum number of files/directories the in-memory CFS
+      filesystem can track at once.
 
 config KERNEL_HEAP_SIZE
-	hex "Kernel heap size (bytes)"
-	range 0x1000 0x100000
-	default 0x40000
-	help
-	  Size of the kernel heap used by kmalloc/kfree.
+    hex "Kernel heap size (bytes)"
+    range 0x1000 0x100000
+    default 0x40000
+    help
+      Size of the kernel heap used by kmalloc/kfree.
 
 config DEFAULT_HOSTNAME
-	string "Default system hostname"
-	default "insaneos"
-	help
-	  Hostname used when /ram/hostname is not set by a service.
+    string "Default system hostname"
+    default "insaneos"
+    help
+      Hostname used when /ram/hostname is not set by a service.
 
-config FRAMEBUFFER
-	bool "Enable VGA framebuffer console"
-	default y
-	help
-	  Draw boot messages and the shell to the GOP framebuffer.
-	  If disabled, only the serial console is used.
+endmenu
 
-config SERIAL_CONSOLE
-	bool "Enable serial console (COM1)"
-	default y
-	help
-	  Send boot messages and shell output to the serial port.
-	  Always useful for debugging.
+menu "Device drivers"
 
-config KEYBOARD
-	bool "Enable PS/2 keyboard input"
-	default y
-	help
-	  Read input from the PS/2 keyboard for the shell.
-	  If disabled, only serial input works.
+menu "Graphics drivers"
 
-config ACPI
-	bool "Enable ACPI support"
-	default y
-	help
-	  Parse ACPI tables (FACP, APIC, HPET, MCFG, etc.) at boot.
+config FB_GOP
+    bool "UEFI GOP framebuffer"
+    default y
+    help
+      Use the UEFI Graphics Output Protocol for the console framebuffer.
 
-config PCI
-	bool "Enable PCI bus enumeration"
-	default y
-	help
-	  Scan the PCI bus for devices at boot.
+config FB_VESA
+    bool "VESA VBE framebuffer"
+    default n
+    help
+      Use VESA VBE as a fallback framebuffer when GOP is unavailable.
+      Requires real-mode BIOS trampoline (not yet implemented).
+
+config FB_BOCHS
+    bool "Bochs/QEMU framebuffer"
+    default n
+    help
+      Use the Bochs/QEMU memory-mapped display as a fallback framebuffer.
 
 config CONSOLE_FG_COLOR
-	hex "Console foreground color (RRGGBB)"
-	range 0x000000 0xFFFFFF
-	default 0xE6E6E6
-	help
-	  Text color for the framebuffer console.
+    hex "Console foreground color (RRGGBB)"
+    range 0x000000 0xFFFFFF
+    default 0xE6E6E6
+    help
+      Text color for the framebuffer console.
 
 config CONSOLE_BG_COLOR
-	hex "Console background color (RRGGBB)"
-	range 0x000000 0xFFFFFF
-	default 0x000000
-	help
-	  Background color for the framebuffer console.
+    hex "Console background color (RRGGBB)"
+    range 0x000000 0xFFFFFF
+    default 0x000000
+    help
+      Background color for the framebuffer console.
+
+endmenu
+
+menu "Core kernel drivers (Not Recommended for Normal users)"
+
+config DRV_ACPI
+    bool "ACPI support"
+    default y
+    help
+      Parse ACPI tables (FACP, APIC, HPET, MCFG, etc.) at boot.
+
+config DRV_PCI
+    bool "PCI enumeration"
+    default y
+    help
+      Scan the PCI bus for devices at boot.
+
+config DRV_SERIAL
+    bool "Serial port driver"
+    default y
+    help
+      Enable the 16550A UART serial console on COM1.
+
+config DRV_TIMER
+    bool "PIT timer driver"
+    default y
+    help
+      Enable the 8254 Programmable Interval Timer for system ticks.
+      Core kernel drivers are required for basic system operation.
+      Disabling them may prevent the system from booting.
+
+endmenu
+
+menu "Misc drivers"
+
+config DRV_SPEAKER
+    bool "PC speaker"
+    default n
+    help
+      Enable the PC speaker for beep tones.
+
+config DRV_MOUSE
+    bool "PS/2 mouse"
+    default n
+    help
+      Enable PS/2 mouse input on IRQ12.
+
+config DRV_RTC
+    bool "CMOS real-time clock"
+    default y
+    help
+      Read system date/time from the CMOS RTC.
+
+endmenu
+
+menu "Keyboard drivers"
+
+config DRV_KBD_PS2
+    bool "PS/2 keyboard"
+    default y
+    help
+      Enable PS/2 keyboard input on IRQ1.
+
+config DRV_KBD_USB
+    bool "USB keyboard"
+    default n
+    help
+      Enable USB keyboard input (requires full USB stack, not yet implemented).
+
+endmenu
+
+menu "Network drivers"
+
+config NET_NE2000
+    bool "NE2000 Ethernet"
+    default n
+    help
+      Driver for NE2000-compatible (DP83902) Ethernet cards.
+
+config NET_RTL8139
+    bool "RTL8139 Ethernet"
+    default n
+    help
+      Driver for Realtek RTL8139/810x PCI Ethernet cards.
+
+config NET_VIRTIO
+    bool "VirtIO network"
+    default n
+    help
+      Driver for VirtIO para-virtualized Ethernet (KVM/QEMU).
+
+endmenu
+
+menu "Storage drivers"
+
+config STORAGE_ATA
+    bool "ATA/IDE disk"
+    default n
+    help
+      Driver for ATA/IDE hard drives using PIO mode.
+
+config STORAGE_NVME
+    bool "NVMe SSD"
+    default n
+    help
+      Driver for NVMe controllers using the NVM command set.
+
+config STORAGE_VIRTIO_BLK
+    bool "VirtIO block device"
+    default n
+    help
+      Driver for VirtIO para-virtualized block devices (KVM/QEMU).
+
+endmenu
+
+endmenu
+
+menu "Shell configuration"
+
+config SHELL_HISTORY
+    bool "Command history"
+    default y
+    help
+      Keep a history of previously entered commands.
+
+config SHELL_COMPLETION
+    bool "Tab completion"
+    default y
+    help
+      Enable tab completion for command names.
+
+endmenu
+
+menu "Init configuration"
+
+config INIT_VERBOSE
+    bool "Verbose init output"
+    default y
+    help
+      Print detailed messages during system initialization.
+
+config INIT_AUTO_SERVICES
+    bool "Auto-start services"
+    default y
+    help
+      Automatically start services listed in /etc/services/main.iserv.
+
+endmenu

@@ -32,13 +32,9 @@ Userspace programs communicate with the kernel through a system call interface.
 InsaneOS currently uses int 0x80 as its system call entry mechanism.
 
 System calls provide access to functionality such as:
-
-Process management.
-
-Filesystem operations.
-
-Input and output.
-
-Memory information.
-
-System control.
+- Process management.
+- Filesystem operations.
+- Input and output.
+- Memory information.
+- System control.
+See the [System calls](SystemCall.md) file for more information.

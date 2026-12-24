@@ -7,4 +7,13 @@ build/
 github.sh
 /.config
 /.config.old
+/include/config/
 release.sh
+/scripts/menuconfig/src/conf
+/scripts/menuconfig/src/mconf
+/scripts/menuconfig/.built
+/scripts/menuconfig/configure
+/scripts/menuconfig/autom4te.cache/
+/scripts/menuconfig/aclocal.m4
+/scripts/menuconfig/config.log
+/scripts/menuconfig/config.status

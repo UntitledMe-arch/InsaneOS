@@ -58,6 +58,17 @@ KERNEL_SRCS_C := \
 	kernel/drivers/pci.c \
 	kernel/drivers/acpi.c \
 	kernel/drivers/interrupts_stub.c \
+	kernel/drivers/gpu/vesa.c \
+	kernel/drivers/gpu/bochs.c \
+	kernel/drivers/misc/speaker.c \
+	kernel/drivers/misc/mouse.c \
+	kernel/drivers/net/ne2000.c \
+	kernel/drivers/net/rtl8139.c \
+	kernel/drivers/net/virtio_net.c \
+	kernel/drivers/block/ata.c \
+	kernel/drivers/block/nvme.c \
+	kernel/drivers/block/virtio_blk.c \
+	kernel/drivers/keyboard/usb_kbd.c \
 	kernel/fs/cfs.c \
 	kernel/process/proc.c \
 	kernel/process/userelf.c \

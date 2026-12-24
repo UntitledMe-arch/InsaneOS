@@ -2,15 +2,72 @@
 # Automatically generated file; DO NOT EDIT.
 # Main menu
 #
+
+#
+# Kernel configuration
+#
 # CONFIG_KERNEL_DEBUG is not set
 CONFIG_MAX_PROCS=16
 CONFIG_CFS_MAX_FILES=128
 CONFIG_KERNEL_HEAP_SIZE=0x40000
 CONFIG_DEFAULT_HOSTNAME="insaneos"
-CONFIG_FRAMEBUFFER=y
-CONFIG_SERIAL_CONSOLE=y
-CONFIG_KEYBOARD=y
-CONFIG_ACPI=y
-CONFIG_PCI=y
+
+#
+# Device drivers
+#
+
+#
+# Graphics drivers
+#
+CONFIG_FB_GOP=y
+# CONFIG_FB_VESA is not set
+# CONFIG_FB_BOCHS is not set
 CONFIG_CONSOLE_FG_COLOR=0xE6E6E6
-CONFIG_CONSOLE_BG_COLOR=0x000000
+CONFIG_CONSOLE_BG_COLOR=0x00D000
+
+#
+# Core kernel drivers (Not Recommended for Normal users)
+#
+CONFIG_DRV_ACPI=y
+CONFIG_DRV_PCI=y
+CONFIG_DRV_SERIAL=y
+CONFIG_DRV_TIMER=y
+
+#
+# Misc drivers
+#
+# CONFIG_DRV_SPEAKER is not set
+# CONFIG_DRV_MOUSE is not set
+CONFIG_DRV_RTC=y
+
+#
+# Keyboard drivers
+#
+CONFIG_DRV_KBD_PS2=y
+# CONFIG_DRV_KBD_USB is not set
+
+#
+# Network drivers
+#
+# CONFIG_NET_NE2000 is not set
+# CONFIG_NET_RTL8139 is not set
+# CONFIG_NET_VIRTIO is not set
+
+#
+# Storage drivers
+#
+# CONFIG_STORAGE_ATA is not set
+# CONFIG_STORAGE_NVME is not set
+# CONFIG_STORAGE_VIRTIO_BLK is not set
+
+#
+# Shell configuration
+#
+CONFIG_SHELL_HISTORY=y
+CONFIG_SHELL_COMPLETION=y
+
+#
+# Init configuration
+#
+CONFIG_INIT_VERBOSE=y
+CONFIG_INIT_AUTO_SERVICES=y

@@ -55,6 +55,8 @@ Userspace (CFLAGS_USER):
 Targets:
 
 ```
+make defconfig  # make a .config
+make menuconfig # menuconfig
 make            # build bootloader, kernel, cfs image, userspace
 make iso        # build bootable UEFI ISO
 make run        # run in QEMU + OVMF

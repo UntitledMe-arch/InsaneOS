@@ -1,0 +1,41 @@
+
+## System Calls
+
+InsaneOS uses a custom x86_64 system call interface through `int 0x80`.
+
+- `RAX`: System call number and return value.
+- `RDI`, `RSI`, `RDX`, `R10`, `R8`, `R9`: Arguments.
+
+| Number | Name | Description |
+|---:|---|---|
+| 0 | SYS_EXIT | Exit the current process |
+| 1 | SYS_WRITE | Write output |
+| 2 | SYS_READ | Read input |
+| 3 | SYS_GETPID | Get current process ID |
+| 4 | SYS_SPAWN | Start a new process |
+| 5 | SYS_WAITPID | Wait for a process |
+| 6 | SYS_MKDIR | Create a directory |
+| 7 | SYS_CREATE | Create a file |
+| 8 | SYS_UNLINK | Delete a file |
+| 9 | SYS_READFILE | Read file contents |
+| 10 | SYS_WRITEFILE | Write file contents |
+| 11 | SYS_STAT | Get file information |
+| 12 | SYS_LIST | List directory contents |
+| 13 | SYS_PS | List running processes |
+| 14 | SYS_MEMINFO | Get memory information |
+| 15 | SYS_MOUNTINFO | Get mounted filesystems |
+| 16 | SYS_REBOOT | Reboot the system |
+| 17 | SYS_SHUTDOWN | Shut down the system |
+| 18 | SYS_FSCHECK | Verify filesystem integrity |
+| 19 | SYS_SERVICE | Manage services |
+| 20 | SYS_YIELD | Yield CPU time |
+| 21 | SYS_HOSTNAME | Get or set hostname |
+| 22 | SYS_LOGREAD | Read system logs |
+| 23 | SYS_CLEAR | Clear the screen |
+| 24 | SYS_UPTIME | Get system uptime |
+| 25 | SYS_SLEEP | Sleep for a duration |
+| 26 | SYS_TIME | Get system time |
+| 27 | SYS_RENAME | Rename a file or directory |
+| 28 | SYS_PCI | Retrieve PCI device information |
+
+This interface is specific to InsaneOS and is not Linux-compatible.

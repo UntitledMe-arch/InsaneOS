@@ -22,15 +22,6 @@ static void stage1(const boot_info_t *bi) {
     kprintf("[Kernel] Detecting CPU...\n");
     cpu_detect();
 
-    kprintf("[Kernel] Initializing framebuffer...\n");
-    fb_init(bi);
-    if (fb_available()) {
-        /* Replays the retained boot log so earlier messages are visible. */
-        klog_enable_fb_mirror(1);
-    } else {
-        kprintf("[Kernel] Warning: GOP framebuffer unavailable, continuing with serial console\n");
-    }
-
     kprintf("[Kernel] Initializing physical memory...\n");
     pmm_init((boot_info_t*)bi);
 
@@ -43,11 +34,60 @@ static void stage1(const boot_info_t *bi) {
     kprintf("[Kernel] Initializing virtual memory...\n");
     vmm_init((boot_info_t*)bi);
 
+    /* Framebuffer must be initialized AFTER vmm_init so that all framebuffer
+     * accesses use the kernel's page tables (which map HHDM + fb.base → fb.base).
+     * Doing it before vmm_init risks writing through InBoot's page tables and
+     * then hitting unmapped addresses after the CR3 switch. */
+    kprintf("[Kernel] Initializing framebuffer...\n");
+    fb_init(bi);
+#ifdef CONFIG_FB_BOCHS
+    if (!fb_available()) bochs_init();
+#endif
+#ifdef CONFIG_FB_VESA
+    if (!fb_available()) vesa_init();
+#endif
+    if (fb_available()) {
+        /* Replays the retained boot log so earlier messages are visible. */
+        klog_enable_fb_mirror(1);
+    } else {
+        kprintf("[Kernel] Warning: GOP framebuffer unavailable, continuing with serial console\n");
+    }
+
     kprintf("[Kernel] Discovering ACPI...\n");
+#ifdef CONFIG_DRV_ACPI
     acpi_init(bi->acpi.rsdp_phys);
+#endif
 
     /* The heap needs both the physical allocator and higher-half paging. */
     heap_init();
+
+#ifdef CONFIG_DRV_SPEAKER
+    speaker_init();
+#endif
+#ifdef CONFIG_DRV_MOUSE
+    mouse_init();
+#endif
+#ifdef CONFIG_DRV_KBD_USB
+    usb_kbd_init();
+#endif
+#ifdef CONFIG_NET_NE2000
+    ne_init(NE2000_IO_BASE);
+#endif
+#ifdef CONFIG_NET_RTL8139
+    rtl_init(0x300);
+#endif
+#ifdef CONFIG_NET_VIRTIO
+    virtio_net_init(0x3000);
+#endif
+#ifdef CONFIG_STORAGE_ATA
+    ata_init();
+#endif
+#ifdef CONFIG_STORAGE_NVME
+    nvme_init(0xF0000000);
+#endif
+#ifdef CONFIG_STORAGE_VIRTIO_BLK
+    virtio_blk_init(0x3000);
+#endif
 }
 
 /* Stage 2: bring up CFS, process management, and PID 1. */
