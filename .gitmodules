@@ -1,0 +1,3 @@
+[submodule "scripts/menuconfig"]
+	path = scripts/menuconfig
+	url = https://github.com/pechenkin/menuconfig.git
