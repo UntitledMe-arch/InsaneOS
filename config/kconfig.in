@@ -1,0 +1,87 @@
+#
+# InsaneOS 0.1 configuration
+#
+
+config KERNEL_DEBUG
+	bool "Enable kernel debug output"
+	default n
+	help
+	  Print additional debug messages during boot and runtime.
+	  These go to the serial console only.
+
+config MAX_PROCS
+	int "Maximum number of concurrent processes"
+	range 4 64
+	default 16
+	help
+	  Upper bound on the process table size (PID 0..MAX_PROCS-1).
+	  Each entry reserves a kernel stack, so raising this consumes
+	  more memory.
+
+config CFS_MAX_FILES
+	int "Maximum CFS file entries"
+	range 16 1024
+	default 128
+	help
+	  Maximum number of files/directories the in-memory CFS
+	  filesystem can track at once.
+
+config KERNEL_HEAP_SIZE
+	hex "Kernel heap size (bytes)"
+	range 0x1000 0x100000
+	default 0x40000
+	help
+	  Size of the kernel heap used by kmalloc/kfree.
+
+config DEFAULT_HOSTNAME
+	string "Default system hostname"
+	default "insaneos"
+	help
+	  Hostname used when /ram/hostname is not set by a service.
+
+config FRAMEBUFFER
+	bool "Enable VGA framebuffer console"
+	default y
+	help
+	  Draw boot messages and the shell to the GOP framebuffer.
+	  If disabled, only the serial console is used.
+
+config SERIAL_CONSOLE
+	bool "Enable serial console (COM1)"
+	default y
+	help
+	  Send boot messages and shell output to the serial port.
+	  Always useful for debugging.
+
+config KEYBOARD
+	bool "Enable PS/2 keyboard input"
+	default y
+	help
+	  Read input from the PS/2 keyboard for the shell.
+	  If disabled, only serial input works.
+
+config ACPI
+	bool "Enable ACPI support"
+	default y
+	help
+	  Parse ACPI tables (FACP, APIC, HPET, MCFG, etc.) at boot.
+
+config PCI
+	bool "Enable PCI bus enumeration"
+	default y
+	help
+	  Scan the PCI bus for devices at boot.
+
+config CONSOLE_FG_COLOR
+	hex "Console foreground color (RRGGBB)"
+	range 0x000000 0xFFFFFF
+	default 0xE6E6E6
+	help
+	  Text color for the framebuffer console.
+
+config CONSOLE_BG_COLOR
+	hex "Console background color (RRGGBB)"
+	range 0x000000 0xFFFFFF
+	default 0x000000
+	help
+	  Background color for the framebuffer console.

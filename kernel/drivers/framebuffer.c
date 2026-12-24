@@ -215,6 +215,11 @@ void fb_puts(const char *s) {
 }
 
 void fb_init(const boot_info_t *bi) {
+#ifndef CONFIG_FRAMEBUFFER
+    /* Framebuffer support disabled in .config: stay on serial only. */
+    fb_ready = 0;
+    return;
+#endif
     if (!bi || !bi->fb.base || !bi->fb.width || !bi->fb.height) {
         fb_ready = 0;
         return;

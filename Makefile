@@ -91,6 +91,13 @@ KERNEL_ELF := $(BUILD)/kernel.elf
 ISO := $(BUILD)/insaneos.iso
 EFI_BOOT_IMG := $(ISO_DIR)/efiboot.img
 
+# Kconfig / .config
+KCONFIG := config/kconfig.in
+CONFIG := .config
+CONFIG_H := include/config/auto.conf.h
+CONF := scripts/menuconfig/src/conf      # pechenkin/conf: non-interactive config tool
+MCONF := scripts/menuconfig/src/mconf   # pechenkin/mconf: interactive ncurses UI
+
 OVMF_CODE ?= $(shell for p in /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/qemu/OVMF.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 OVMF_VARS ?= $(shell for p in /usr/share/edk2/x64/OVMF_VARS.4m.fd /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd /usr/share/edk2/ovmf/OVMF_VARS.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 
@@ -105,7 +112,8 @@ all: $(KERNEL_ELF) $(BOOT_EFI) $(CFS_IMG) $(INIT_ELF) $(ISH_ELF)
 dirs:
 	@mkdir -p $(BUILD)/kernel/arch/x86_64 $(BUILD)/kernel/lib $(BUILD)/kernel/interrupts \
 		$(BUILD)/kernel/mm $(BUILD)/kernel/drivers $(BUILD)/kernel/fs $(BUILD)/kernel/process \
-		$(BUILD)/bootloader/inboot $(BUILD)/userspace/init $(BUILD)/userspace/ish $(EFI_DIR)
+		$(BUILD)/bootloader/inboot $(BUILD)/userspace/init $(BUILD)/userspace/ish $(EFI_DIR) \
+		include/config
 
 check-tools:
 	@missing=""; \
@@ -118,12 +126,32 @@ check-tools:
 		exit 1; \
 	fi
 
+# Generate a default .config and include/config/auto.conf.h from config/kconfig.in.
+defconfig: $(CONF) scripts/gen_config_header.sh | dirs
+	@$(CONF) --alldefconfig $(KCONFIG)
+	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
+
+# Interactive menu-driven configurator (requires libncurses.so.5).
+menuconfig: $(MCONF) | dirs check-tools
+	@$(MCONF) $(KCONFIG)
+	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
+
+# .config is required to build; generate a default one if missing.
+$(CONFIG): $(CONF) scripts/gen_config_header.sh | dirs
+	@$(CONF) --alldefconfig $(KCONFIG)
+	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
+
+# Regenerate the config header whenever .config changes, preserving
+# any values the user set by hand or in menuconfig.
+$(CONFIG_H): $(CONFIG) scripts/gen_config_header.sh | dirs
+	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
+
 # Host tool
 $(MKCFS): filesystem/cfs/mkcfs.c include/cfs.h | dirs
 	$(MKCFS_HOST_CC) -std=c11 -O2 -Wall -Wextra -Iinclude -o $@ filesystem/cfs/mkcfs.c
 
 # Kernel
-$(BUILD)/%.o: %.c | dirs check-tools
+$(BUILD)/%.o: %.c $(CONFIG_H) | dirs check-tools
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_KERNEL) -c $< -o $@
 

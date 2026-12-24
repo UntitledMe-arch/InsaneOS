@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "boot_info.h"
 #include "syscall.h"
+#include "config/auto.conf.h"
 
 #define KERNEL_NAME    "InsaneOS"
 #define KERNEL_VERSION "0.1"

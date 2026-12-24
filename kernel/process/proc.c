@@ -18,7 +18,11 @@ typedef enum {
     PROC_ZOMBIE = 4
 } proc_state_t;
 
+#ifdef CONFIG_MAX_PROCS
+#define MAX_PROCS CONFIG_MAX_PROCS
+#else
 #define MAX_PROCS 16
+#endif
 #define KSTACK_SIZE 16384
 #define USER_CS 0x23
 #define USER_SS 0x1B
