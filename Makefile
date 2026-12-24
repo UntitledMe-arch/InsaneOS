@@ -126,12 +126,26 @@ check-tools:
 		exit 1; \
 	fi
 
+# Build the pechenkin/menuconfig tools from source (autotools-based).
+# A single make invocation produces both conf and mconf.
+MENUCONFIG_BUILT := scripts/menuconfig/.built
+
+$(MENUCONFIG_BUILT): scripts/menuconfig/configure
+	$(MAKE) -C scripts/menuconfig
+	@touch $@
+
+$(CONF) $(MCONF): $(MENUCONFIG_BUILT)
+	@test -f $@
+
+scripts/menuconfig/configure: scripts/menuconfig/configure.ac
+	cd scripts/menuconfig && autoreconf -i && ./configure
+
 # Generate a default .config and include/config/auto.conf.h from config/kconfig.in.
 defconfig: $(CONF) scripts/gen_config_header.sh | dirs
 	@$(CONF) --alldefconfig $(KCONFIG)
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
 
-# Interactive menu-driven configurator (requires libncurses.so.5).
+# Interactive menu-driven configurator (requires libncurses).
 menuconfig: $(MCONF) | dirs check-tools
 	@$(MCONF) $(KCONFIG)
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)

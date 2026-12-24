@@ -7,3 +7,4 @@ build/
 github.sh
 /.config
 /.config.old
+release.sh
