@@ -130,15 +130,12 @@ check-tools:
 # A single make invocation produces both conf and mconf.
 MENUCONFIG_BUILT := scripts/menuconfig/.built
 
-$(MENUCONFIG_BUILT): scripts/menuconfig/configure
-	$(MAKE) -C scripts/menuconfig
+$(MENUCONFIG_BUILT): scripts/menuconfig/configure.ac
+	cd scripts/menuconfig && autoreconf -i && ./configure && $(MAKE)
 	@touch $@
 
 $(CONF) $(MCONF): $(MENUCONFIG_BUILT)
 	@test -f $@
-
-scripts/menuconfig/configure: scripts/menuconfig/configure.ac
-	cd scripts/menuconfig && autoreconf -i && ./configure
 
 # Generate a default .config and include/config/auto.conf.h from config/kconfig.in.
 defconfig: $(CONF) scripts/gen_config_header.sh | dirs
