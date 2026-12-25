@@ -33,7 +33,6 @@ filesystem/cfs/      - CFS image builder and definitions
 include/             - shared headers
 scripts/             - build/run helpers
 config/              - linker scripts, service config templates
-legacy/              - previous 32-bit BIOS prototype (preserved, not used)
 ```
 
 ## Build (on a host with the proper toolchain)
