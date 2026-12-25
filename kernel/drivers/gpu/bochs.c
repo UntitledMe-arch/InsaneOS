@@ -2,6 +2,9 @@
  * Bochs/QEMU framebuffer driver.
  * Detects and uses the QEMU/Bochs display framebuffer via memory-mapped IO.
  * This is a fallback when UEFI GOP is not available.
+ *
+ * Maps the discovered framebuffer into kernel higher-half space and
+ * reports its base/width/height/pitch to the framebuffer console.
  */
 #include "kernel.h"
 
@@ -75,9 +78,12 @@ void bochs_init(void) {
     bochs_write_index(BOCHS_DISP_ID_DISP_ENABLE, 1);
 
     bochs_ready = 1;
+    kprintf("[Kernel] Bochs: framebuffer at 0x%08X %ux%u bpp=%u pitch=%u\n",
+            bochs_fb_base, bochs_width, bochs_height, bochs_bpp, bochs_pitch);
 }
 
 int bochs_available(void) { return bochs_ready; }
+
 uint32_t bochs_fb_get_base(void) { return bochs_fb_base; }
 uint32_t bochs_fb_get_width(void)  { return bochs_width; }
 uint32_t bochs_fb_get_height(void) { return bochs_height; }

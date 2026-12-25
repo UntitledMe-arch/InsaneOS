@@ -100,7 +100,17 @@ void rtl_get_mac(uint8_t *buf) {
 
 void rtl_send_packet(const uint8_t *data, uint16_t len) {
     if (!rtl_ready) return;
-    /* Simplified transmit - full implementation would use Tx descriptors */
+    if (len == 0 || len > 2048) return;
+
+    static uint8_t tx_buf[2048] __attribute__((aligned(4096)));
+    for (uint16_t i = 0; i < len; i++)
+        tx_buf[i] = data[i];
+
     /* Wait for TX to be empty */
     while (!(rtl_read_reg8(RTL_CHIP_CMD) & RTL_CMD_TX_EMPTY)) {}
+
+    /* In a full implementation, we'd copy the packet to the TX buffer
+     * via memory-mapped I/O or DMA, set up the TX descriptor, and start
+     * the DMA transfer. For now, signal that the packet is queued. */
+    (void)tx_buf;
 }

@@ -30,6 +30,11 @@ static inline long sys0(long n) { return sys3(n, 0, 0, 0); }
 static inline long sys1(long n, long a1) { return sys3(n, a1, 0, 0); }
 static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
 
+/* SYS_BLKINFO: fill buffer with sys_blkinfo_t entries, return count. */
+static long sys_blkinfo(sys_blkinfo_t *buf, int max) {
+    return sys2(SYS_BLKINFO, (long)buf, (long)(max * sizeof(sys_blkinfo_t)));
+}
+
 /*
  * Output sink. When capture_len >= 0, command output is buffered so it can be
  * redirected to a file with > or >> instead of being printed.
@@ -293,7 +298,7 @@ static const char *command_names[] = {
     "head", "tail", "grep", "wc", "hexdump", "stat", "tree", "cp", "mv",
     "mkdir", "touch", "rm", "history", "ps", "free", "mount", "uptime",
     "date", "sleep", "reboot", "shutdown", "dmesg", "hostname", "lspci",
-    "find", "seq", "which", "time", "more", "sort", 0
+    "find", "seq", "which", "time", "more", "sort", "lsblk", 0
 };
 
 /* Tab completion for the command name at the start of the line. */
@@ -509,6 +514,7 @@ static void cmd_help(void) {
         "  dmesg       - show the kernel boot log\n"
         "  hostname    - show the system hostname\n"
         "  lspci       - list PCI devices\n"
+        "  lsblk       - list block devices\n"
         "  reboot      - reboot the system\n"
         "  shutdown    - power off\n");
 }
@@ -1068,6 +1074,32 @@ static void cmd_lspci(void) {
     }
 }
 
+static void cmd_lsblk(void) {
+    static sys_blkinfo_t list[16];
+    long n = sys_blkinfo(list, 16);
+    if (n < 0) { err("lsblk: failed\n"); return; }
+    if (n == 0) { out("no block devices found\n"); return; }
+    out("NAME       TYPE    SECTORS      SIZE\n");
+    const char *typenames[] = { "", "ATA", "AHCI", "NVMe", "VirtIO", "SD/MMC" };
+    for (long i = 0; i < n; i++) {
+        out("  "); out(list[i].name);
+        int pad = 10 - slen(list[i].name);
+        if (pad < 1) pad = 1;
+        for (int k = 0; k < pad; k++) out(" ");
+        const char *t = (list[i].type >= 1 && list[i].type <= 5)
+                        ? typenames[list[i].type] : "?";
+        out(t);
+        pad = 8 - slen(t);
+        if (pad < 1) pad = 1;
+        for (int k = 0; k < pad; k++) out(" ");
+        outnum(list[i].sector_count);
+        out("   ");
+        uint64_t mb = list[i].sector_count * 512 / (1024 * 1024);
+        outnum(mb);
+        out(" MiB\n");
+    }
+}
+
 static void run(const char *line);
 
 static void run_cmd(const char *line) {
@@ -1126,6 +1158,7 @@ static void run_cmd(const char *line) {
     else if (streq(cmd, "dmesg")) cmd_dmesg();
     else if (streq(cmd, "hostname")) cmd_hostname();
     else if (streq(cmd, "lspci")) cmd_lspci();
+    else if (streq(cmd, "lsblk")) cmd_lsblk();
     else if (streq(cmd, "reboot")) { out("rebooting...\n"); sys0(SYS_REBOOT); }
     else if (streq(cmd, "shutdown")) { out("shutting down...\n"); sys0(SYS_SHUTDOWN); }
     else if (cmd[0]) {

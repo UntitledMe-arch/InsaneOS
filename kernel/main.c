@@ -70,8 +70,11 @@ static void stage1(const boot_info_t *bi) {
 #ifdef CONFIG_DRV_KBD_USB
     usb_kbd_init();
 #endif
+#ifdef CONFIG_FB_VGA_TEXT
+    vga_init();
+#endif
 #ifdef CONFIG_NET_NE2000
-    ne_init(NE2000_IO_BASE);
+    ne_init();
 #endif
 #ifdef CONFIG_NET_RTL8139
     rtl_init(0x300);
@@ -79,14 +82,110 @@ static void stage1(const boot_info_t *bi) {
 #ifdef CONFIG_NET_VIRTIO
     virtio_net_init(0x3000);
 #endif
+#ifdef CONFIG_NET_E1000E
+    {
+        uint8_t bus, slot, func;
+        uint16_t vendor, device;
+        if (pci_find_by_class(0x02, 0x00, 0xFF, &bus, &slot, &func,
+                              &vendor, &device)) {
+            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
+            if (mmio)
+                e1000e_init(mmio, vendor, device);
+            else
+                kprintf("[Kernel] e1000e: no valid BAR\n");
+        } else {
+            kprintf("[Kernel] e1000e: no Intel Gigabit device found\n");
+        }
+    }
+#endif
+#ifdef CONFIG_NET_RTL8111
+    {
+        uint8_t bus, slot, func;
+        uint16_t vendor, device;
+        if (pci_find_by_class(0x02, 0x00, 0xFF, &bus, &slot, &func,
+                              &vendor, &device)) {
+            uint64_t io = pci_read_bar(bus, slot, func, 0);
+            if (io)
+                rtl8111_init((uint16_t)io, vendor, device);
+            else
+                kprintf("[Kernel] rtl8111: no valid BAR\n");
+        } else {
+            kprintf("[Kernel] rtl8111: no Realtek Gigabit device found\n");
+        }
+    }
+#endif
 #ifdef CONFIG_STORAGE_ATA
     ata_init();
 #endif
+#ifdef CONFIG_STORAGE_AHCI
+    {
+        uint8_t bus, slot, func;
+        uint16_t vendor, device;
+        if (pci_find_by_class(0x01, 0x06, 0x01, &bus, &slot, &func,
+                              &vendor, &device)) {
+            uint64_t mmio = 0;
+            /* AHCI controllers typically expose their MMIO BAR at index 5,
+             * but some use index 0-4. Scan all BARs for a valid MMIO base. */
+            for (int b = 5; b >= 0 && !mmio; b--) {
+                uint64_t bar = pci_read_bar(bus, slot, func, b);
+                if (bar)
+                    mmio = bar;
+            }
+            kprintf("[Kernel] AHCI: controller bus=%u slot=%u func=%u vendor=0x%04x device=0x%04x MMIO=0x%lX\n",
+                    bus, slot, func, vendor, device, (unsigned long)mmio);
+            if (mmio)
+                ahci_init(mmio);
+            else
+                kprintf("[Kernel] AHCI: no valid BAR\n");
+        } else {
+            kprintf("[Kernel] AHCI: no controller found\n");
+        }
+    }
+#endif
 #ifdef CONFIG_STORAGE_NVME
     nvme_init(0xF0000000);
+    nvme_register_devices();
 #endif
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
     virtio_blk_init(0x3000);
+#endif
+#ifdef CONFIG_STORAGE_SDMMC
+    sdmmc_init();
+#endif
+#ifdef CONFIG_AUDIO_AC97
+    ac97_init();
+#endif
+#ifdef CONFIG_AUDIO_HDA
+    {
+        uint8_t bus, slot, func;
+        uint16_t vendor, device;
+        if (pci_find_by_class(0x04, 0x03, 0x00, &bus, &slot, &func,
+                              &vendor, &device)) {
+            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
+            if (mmio)
+                hda_init(mmio, vendor, device);
+            else
+                kprintf("[Kernel] HDA: no valid BAR\n");
+        } else {
+            kprintf("[Kernel] HDA: no controller found\n");
+        }
+    }
+#endif
+#ifdef CONFIG_USB_XHCI
+    {
+        uint8_t bus, slot, func;
+        uint16_t vendor, device;
+        if (pci_find_by_class(0x0C, 0x03, 0x30, &bus, &slot, &func,
+                              &vendor, &device)) {
+            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
+            if (mmio)
+                xhci_init(mmio, vendor, device);
+            else
+                kprintf("[Kernel] xHCI: no valid BAR\n");
+        } else {
+            kprintf("[Kernel] xHCI: no controller found\n");
+        }
+    }
 #endif
 }
 

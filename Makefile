@@ -39,6 +39,10 @@ CFLAGS_USER := -std=c17 -O2 -g -Wall -Wextra \
 	-mcmodel=large -Iinclude -MMD -MP
 LDFLAGS_USER := -nostdlib -static -no-pie
 
+# Helper: check if a config option is set to y in .config
+config_set = $(shell grep -q '^CONFIG_$(1)=y$$' .config 2>/dev/null && echo y)
+
+# Always-on kernel sources
 KERNEL_SRCS_C := \
 	kernel/main.c \
 	kernel/lib/string.c \
@@ -58,22 +62,91 @@ KERNEL_SRCS_C := \
 	kernel/drivers/pci.c \
 	kernel/drivers/acpi.c \
 	kernel/drivers/interrupts_stub.c \
-	kernel/drivers/gpu/vesa.c \
 	kernel/drivers/gpu/bochs.c \
 	kernel/drivers/misc/speaker.c \
 	kernel/drivers/misc/mouse.c \
 	kernel/drivers/net/ne2000.c \
 	kernel/drivers/net/rtl8139.c \
 	kernel/drivers/net/virtio_net.c \
-	kernel/drivers/block/ata.c \
-	kernel/drivers/block/nvme.c \
-	kernel/drivers/block/virtio_blk.c \
+	kernel/drivers/net/e1000.c \
+	kernel/drivers/block/blkdev.c \
 	kernel/drivers/keyboard/usb_kbd.c \
 	kernel/fs/cfs.c \
 	kernel/process/proc.c \
 	kernel/process/userelf.c \
 	kernel/process/syscall.c \
 	kernel/services.c
+
+# Graphics drivers (conditional)
+ifeq ($(call config_set,FB_GOP),y)
+# FB_GOP is handled in framebuffer.c / bootloader, no separate .c
+endif
+ifeq ($(call config_set,FB_BOCHS),y)
+KERNEL_SRCS_C += kernel/drivers/gpu/bochs.c
+endif
+ifeq ($(call config_set,FB_VGA_TEXT),y)
+KERNEL_SRCS_C += kernel/drivers/gpu/vga_text.c
+endif
+
+# Misc drivers (conditional)
+ifeq ($(call config_set,DRV_SPEAKER),y)
+KERNEL_SRCS_C += kernel/drivers/misc/speaker.c
+endif
+ifeq ($(call config_set,DRV_MOUSE),y)
+KERNEL_SRCS_C += kernel/drivers/misc/mouse.c
+endif
+
+# Keyboard drivers (conditional)
+ifeq ($(call config_set,DRV_KBD_USB),y)
+KERNEL_SRCS_C += kernel/drivers/keyboard/usb_kbd.c
+endif
+
+# Network drivers (conditional)
+ifeq ($(call config_set,NET_NE2000),y)
+KERNEL_SRCS_C += kernel/drivers/net/ne2000.c
+endif
+ifeq ($(call config_set,NET_RTL8139),y)
+KERNEL_SRCS_C += kernel/drivers/net/rtl8139.c
+endif
+ifeq ($(call config_set,NET_VIRTIO),y)
+KERNEL_SRCS_C += kernel/drivers/net/virtio_net.c
+endif
+ifeq ($(call config_set,NET_E1000E),y)
+KERNEL_SRCS_C += kernel/drivers/net/e1000e.c
+endif
+ifeq ($(call config_set,NET_RTL8111),y)
+KERNEL_SRCS_C += kernel/drivers/net/rtl8111.c
+endif
+
+# Storage drivers (conditional)
+ifeq ($(call config_set,STORAGE_ATA),y)
+KERNEL_SRCS_C += kernel/drivers/block/ata.c
+endif
+ifeq ($(call config_set,STORAGE_AHCI),y)
+KERNEL_SRCS_C += kernel/drivers/block/ahci.c
+endif
+ifeq ($(call config_set,STORAGE_NVME),y)
+KERNEL_SRCS_C += kernel/drivers/block/nvme.c
+endif
+ifeq ($(call config_set,STORAGE_VIRTIO_BLK),y)
+KERNEL_SRCS_C += kernel/drivers/block/virtio_blk.c
+endif
+ifeq ($(call config_set,STORAGE_SDMMC),y)
+KERNEL_SRCS_C += kernel/drivers/block/sdmmc.c
+endif
+
+# Audio drivers (conditional)
+ifeq ($(call config_set,AUDIO_AC97),y)
+KERNEL_SRCS_C += kernel/drivers/audio/ac97.c
+endif
+ifeq ($(call config_set,AUDIO_HDA),y)
+KERNEL_SRCS_C += kernel/drivers/audio/hda.c
+endif
+
+# USB drivers (conditional)
+ifeq ($(call config_set,USB_XHCI),y)
+KERNEL_SRCS_C += kernel/drivers/usb/xhci.c
+endif
 
 KERNEL_SRCS_ASM := \
 	kernel/arch/x86_64/entry.asm \

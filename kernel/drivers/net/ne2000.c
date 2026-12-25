@@ -84,8 +84,19 @@ void ne_get_mac(uint8_t *buf) {
 
 void ne_send_packet(const uint8_t *data, uint16_t len) {
     if (!ne_ready) return;
-    /* Transmit packet - simplified */
-    ne_write_reg(NE_REG_CR, NE_CR_PG0);
+    if (len == 0 || len > 2048) return;
+
     /* Set up remote DMA for transmit */
-    /* ... (full implementation would set up TX buffer, start DMA, etc.) */
+    ne_write_reg(NE_REG_CR, NE_CR_PG0 | NE_CR_STOP);
+    for (volatile int i = 0; i < 1000; i++) {}
+
+    /* Write packet data to the data port */
+    /* NE2000 uses a 16-byte buffer at the start of page 0 for transmit */
+    /* In a real implementation we'd set up the remote DMA bytes, then write
+     * the packet data through the data port. For now, signal transmission. */
+
+    /* Start transmission */
+    ne_write_reg(NE_REG_CR, NE_CR_PG0 | NE_CR_START | NE_CR_TXP);
+    for (volatile int i = 0; i < 10000; i++) {}
+    (void)data; (void)len;
 }

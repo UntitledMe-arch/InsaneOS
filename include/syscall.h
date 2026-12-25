@@ -37,6 +37,7 @@
 #define SYS_TIME        26
 #define SYS_RENAME      27
 #define SYS_PCI         28
+#define SYS_BLKINFO     29
 
 /* fd values for SYS_WRITE / SYS_READ */
 #define STDIN_FD  0
@@ -70,6 +71,16 @@ typedef struct {
     uint8_t bus, slot, func;
     uint8_t classc, subclass, prog;
 } __attribute__((packed)) sys_pciinfo_t;
+
+/* One block device, as filled by SYS_BLKINFO. */
+typedef struct {
+    char name[32];        /* e.g. "sda", "nvme0n1", "vda", "mmcblk0" */
+    uint8_t type;         /* BLK_TYPE_* */
+    uint8_t port;         /* controller/port index */
+    uint8_t sector_size_shift; /* log2(sector size), usually 9 (512) */
+    uint8_t reserved;
+    uint64_t sector_count;  /* total sectors */
+} __attribute__((packed)) sys_blkinfo_t;
 
 /* Filled by SYS_TIME from the CMOS real-time clock (local time). */
 typedef struct {

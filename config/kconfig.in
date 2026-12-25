@@ -53,18 +53,18 @@ config FB_GOP
     help
       Use the UEFI Graphics Output Protocol for the console framebuffer.
 
-config FB_VESA
-    bool "VESA VBE framebuffer"
-    default n
-    help
-      Use VESA VBE as a fallback framebuffer when GOP is unavailable.
-      Requires real-mode BIOS trampoline (not yet implemented).
-
 config FB_BOCHS
     bool "Bochs/QEMU framebuffer"
     default n
     help
       Use the Bochs/QEMU memory-mapped display as a fallback framebuffer.
+
+config FB_VGA_TEXT
+    bool "VGA text mode console"
+    default n
+    help
+      Use the classic 80x25 VGA text mode buffer at 0xB8000 as a universal
+      text console. Works on real hardware without GOP/framebuffer.
 
 config CONSOLE_FG_COLOR
     hex "Console foreground color (RRGGBB)"
@@ -134,6 +134,34 @@ config DRV_RTC
 
 endmenu
 
+menu "Audio drivers"
+
+config AUDIO_AC97
+    bool "AC'97 audio codec"
+    default n
+    help
+      Driver for AC'97 compatible audio codecs (common on older hardware).
+
+config AUDIO_HDA
+    bool "Intel HD Audio (HDA) controller"
+    default n
+    help
+      Driver for Intel High Definition Audio controllers, found on most
+      modern Intel/AMD chipsets.
+
+endmenu
+
+menu "USB drivers"
+
+config USB_XHCI
+    bool "xHCI USB 3.0 host controller"
+    default n
+    help
+      Driver for xHCI (USB 3.0) host controllers, found on most modern
+      systems.
+
+endmenu
+
 menu "Keyboard drivers"
 
 config DRV_KBD_PS2
@@ -170,6 +198,20 @@ config NET_VIRTIO
     help
       Driver for VirtIO para-virtualized Ethernet (KVM/QEMU).
 
+config NET_E1000E
+    bool "Intel Gigabit (e1000e/I21x/I22x)"
+    default n
+    help
+      Driver for Intel Gigabit Ethernet controllers (8257x, I21x, I22x)
+      found on modern desktop and server hardware.
+
+config NET_RTL8111
+    bool "Realtek Gigabit (RTL8111/8168)"
+    default n
+    help
+      Driver for Realtek RTL8111/8168/8111G Gigabit Ethernet controllers,
+      common on consumer motherboards.
+
 endmenu
 
 menu "Storage drivers"
@@ -179,6 +221,13 @@ config STORAGE_ATA
     default n
     help
       Driver for ATA/IDE hard drives using PIO mode.
+
+config STORAGE_AHCI
+    bool "AHCI SATA controller"
+    default n
+    help
+      Driver for AHCI (Serial ATA) host controllers, the standard interface
+      for SATA hard drives and SSDs on most systems.
 
 config STORAGE_NVME
     bool "NVMe SSD"
@@ -191,6 +240,12 @@ config STORAGE_VIRTIO_BLK
     default n
     help
       Driver for VirtIO para-virtualized block devices (KVM/QEMU).
+
+config STORAGE_SDMMC
+    bool "SD/MMC card"
+    default n
+    help
+      Driver for SD and MMC memory cards via SPI or native interface.
 
 endmenu
 

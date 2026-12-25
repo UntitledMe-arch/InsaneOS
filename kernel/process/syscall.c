@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "cfs.h"
+#include "block.h"
 #include "syscall.h"
 
 typedef struct {
@@ -324,6 +325,26 @@ uint64_t syscall_dispatch(void *void_frame) {
     case SYS_PCI: {
         if (!user_range_ok(a1, a2)) { f->rax = (uint64_t)-1; break; }
         f->rax = pci_list((sys_pciinfo_t*)(uintptr_t)a1, (int)(a2 / sizeof(sys_pciinfo_t)));
+        break;
+    }
+
+    case SYS_BLKINFO: {
+        if (!user_range_ok(a1, a2)) { f->rax = (uint64_t)-1; break; }
+        sys_blkinfo_t *out = (sys_blkinfo_t*)(uintptr_t)a1;
+        int max = (int)(a2 / sizeof(sys_blkinfo_t));
+        int n = 0;
+        for (int i = 0; i < blk_count() && n < max; i++) {
+            blk_device_t *dev = blk_get(i);
+            if (!dev) continue;
+            kmemset(&out[n], 0, sizeof(out[n]));
+            kstrncpy(out[n].name, dev->name, sizeof(out[n].name));
+            out[n].type = dev->type;
+            out[n].port = dev->port;
+            out[n].sector_size_shift = dev->sector_size_shift;
+            out[n].sector_count = dev->sector_count;
+            n++;
+        }
+        f->rax = n;
         break;
     }
 

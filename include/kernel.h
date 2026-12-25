@@ -105,6 +105,12 @@ void pci_init(void);
 int pci_list(sys_pciinfo_t *out, int max);
 void acpi_init(uint64_t rsdp_phys);
 void nvme_detect(void);
+
+/* PCI helpers for driver discovery */
+int pci_find_by_class(uint8_t classc, uint8_t subclass, uint8_t prog,
+                      uint8_t *bus, uint8_t *slot, uint8_t *func,
+                      uint16_t *vendor, uint16_t *device);
+uint64_t pci_read_bar(uint8_t bus, uint8_t slot, uint8_t func, int bar_index);
 int rtc_read(int *year, int *month, int *day, int *hour, int *minute, int *second);
 
 #ifdef CONFIG_FB_GOP
@@ -123,6 +129,14 @@ uint32_t bochs_fb_get_base(void);
 uint32_t bochs_fb_get_width(void);
 uint32_t bochs_fb_get_height(void);
 uint32_t bochs_fb_get_pitch(void);
+#endif
+
+#ifdef CONFIG_FB_VGA_TEXT
+void vga_init(void);
+int vga_available(void);
+void vga_set_color(uint8_t fg, uint8_t bg);
+void vga_clear(void);
+void vga_puts(const char *s);
 #endif
 
 #ifdef CONFIG_DRV_SPEAKER
@@ -146,6 +160,22 @@ void usb_kbd_init(void);
 int usb_kbd_available(void);
 #endif
 
+#ifdef CONFIG_AUDIO_AC97
+int ac97_detect(void);
+void ac97_init(void);
+int ac97_available(void);
+void ac97_play_tone(uint32_t hz, uint32_t ms);
+#endif
+
+#ifdef CONFIG_AUDIO_HDA
+void hda_init(uint64_t mmio_base, uint16_t vendor, uint16_t device);
+int hda_available(void);
+uint16_t hda_get_vendor(void);
+uint16_t hda_get_device(void);
+uint32_t hda_get_output_conversions(void);
+uint32_t hda_get_input_conversions(void);
+#endif
+
 #ifdef CONFIG_NET_NE2000
 void ne_init(void);
 int ne_available(void);
@@ -167,23 +197,72 @@ void virtio_net_get_mac(uint8_t *buf);
 void virtio_net_send_packet(const uint8_t *data, uint16_t len);
 #endif
 
+#ifdef CONFIG_NET_E1000E
+void e1000e_init(uint64_t mmio_base, uint16_t vendor, uint16_t device);
+int e1000e_available(void);
+void e1000e_get_mac(uint8_t *buf);
+void e1000e_send_packet(const uint8_t *data, uint16_t len);
+uint16_t e1000e_get_device_id(void);
+int e1000e_detect(uint64_t mmio_base, uint16_t device_id);
+#endif
+
+#ifdef CONFIG_NET_RTL8111
+void rtl8111_init(uint16_t io_base, uint16_t vendor, uint16_t device);
+int rtl8111_available(void);
+void rtl8111_get_mac(uint8_t *buf);
+void rtl8111_send_packet(const uint8_t *data, uint16_t len);
+uint16_t rtl8111_get_device_id(void);
+int rtl8111_detect(uint16_t io_base, uint16_t device_id);
+#endif
+
 #ifdef CONFIG_STORAGE_ATA
 void ata_init(void);
 int ata_available(void);
 uint32_t ata_get_sector_count(void);
-int ata_read_sectors(uint32_t lba, uint8_t *buf, uint16_t count);
+uint64_t ata_get_sector_count64(void);
+int ata_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
+int ata_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
+int ata_flush_cache(void);
 #endif
 
 #ifdef CONFIG_STORAGE_NVME
 void nvme_init(uint64_t mmio_base);
 int nvme_available(void);
 uint32_t nvme_get_ns_count(void);
+int nvme_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
+int nvme_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
+int nvme_flush_cache(void);
+void nvme_register_devices(void);
 #endif
 
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
 void virtio_blk_init(uint16_t io_base);
 int virtio_blk_available(void);
 uint64_t virtio_blk_get_capacity(void);
+int virtio_blk_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
+int virtio_blk_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
+int virtio_blk_flush_cache(void);
+#endif
+
+#ifdef CONFIG_STORAGE_AHCI
+void ahci_init(uint64_t mmio_base);
+int ahci_available(void);
+uint32_t ahci_get_port_count(void);
+uint8_t ahci_port_type(uint32_t port);
+int ahci_detect(uint16_t io_base);
+int ahci_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
+int ahci_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
+int ahci_flush_cache(void);
+#endif
+
+#ifdef CONFIG_STORAGE_SDMMC
+void sdmmc_init(void);
+int sdmmc_available(void);
+uint32_t sdmmc_get_capacity_sectors(void);
+int sdmmc_detect(void);
+int sdmmc_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
+int sdmmc_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
+int sdmmc_flush(void);
 #endif
 
 /* fs - CFS */
@@ -240,6 +319,14 @@ int service_start(const char *name);
 int service_status(const char *name);
 void hostname_set(const char *name);
 const char *hostname_get(void);
+
+#ifdef CONFIG_USB_XHCI
+void xhci_init(uint64_t mmio_base, uint16_t vendor, uint16_t device);
+int xhci_available(void);
+uint8_t xhci_get_max_ports(void);
+uint8_t xhci_get_max_slots(void);
+uint16_t xhci_get_device_id(void);
+#endif
 
 /* utility */
 size_t kstrlen(const char *s);

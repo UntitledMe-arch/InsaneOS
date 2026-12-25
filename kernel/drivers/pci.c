@@ -70,3 +70,53 @@ void nvme_detect(void) {
         kprintf("[Kernel] NVMe: no controller detected\n");
     }
 }
+
+/* Find the first PCI device matching class/subclass/prog.
+ * Returns 1 if found, 0 if not. Fills out parameters with device info. */
+int pci_find_by_class(uint8_t classc, uint8_t subclass, uint8_t prog,
+                      uint8_t *bus, uint8_t *slot, uint8_t *func,
+                      uint16_t *vendor, uint16_t *device) {
+    for (int i = 0; i < device_count; i++) {
+        if (devices[i].classc == classc &&
+            devices[i].subclass == subclass &&
+            (prog == 0xFF || devices[i].prog == prog)) {
+            if (bus)   *bus   = devices[i].bus;
+            if (slot)  *slot  = devices[i].slot;
+            if (func)  *func  = devices[i].func;
+            if (vendor) *vendor = devices[i].vendor;
+            if (device) *device = devices[i].device;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Read a PCI Base Address Register (BAR) and return the decoded base address.
+ * For MMIO BARs the result is the MMIO base; for I/O BARs it is the I/O port.
+ * Returns 0 on failure (e.g. BAR not implemented). */
+uint64_t pci_read_bar(uint8_t bus, uint8_t slot, uint8_t func, int bar_index) {
+    if (bar_index < 0 || bar_index > 5)
+        return 0;
+    uint8_t offset = 0x10 + bar_index * 4;
+    uint32_t bar = pci_read32(bus, slot, func, offset);
+
+    /* Check if BAR is implemented (write-read back test would be ideal,
+     * but we just check for nonzero) */
+    if (bar == 0 || bar == 0xFFFFFFFF)
+        return 0;
+
+    if (bar & 0x1) {
+        /* I/O space BAR: bits [31:2] are the address */
+        return (uint64_t)(bar & ~0x3u);
+    } else {
+        /* MMIO space BAR: bits [31:4] are the address */
+        uint64_t base = (uint64_t)(bar & ~0xFu);
+        /* Handle 64-bit BAR (type 1) */
+        uint8_t type = (bar >> 1) & 0x3;
+        if (type == 2 && bar_index < 5) {
+            uint32_t bar_hi = pci_read32(bus, slot, func, offset + 4);
+            base |= ((uint64_t)bar_hi) << 32;
+        }
+        return base;
+    }
+}
