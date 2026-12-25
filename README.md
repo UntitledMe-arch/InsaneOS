@@ -13,7 +13,7 @@ InsaneOS is a X86_64 Unix-like OS.
 ## Looking for testers
 Were looking for testers for individual pieces of hardware at this moment.
 
-See (The tested device list)[TestedDevices.md] for more information.
+See [The tested device list](TestedDevices.md) for more information.
 
 ## Project layout
 

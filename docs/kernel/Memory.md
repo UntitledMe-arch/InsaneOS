@@ -71,3 +71,13 @@ The three components work together:
 1. **PMM** provides physical memory pages.
 2. **VMM** manages how physical memory is mapped into virtual address spaces.
 3. **Kernel Heap** uses available memory to provide dynamic allocations to kernel components.
+
+### DMA-Coherent Memory
+
+For device drivers that need to perform DMA (Direct Memory Access), such as VirtIO block and AHCI drivers, the kernel provides identity-mapped memory regions below 4 GiB that are accessible by both the CPU and devices:
+
+- VirtIO virtqueue descriptors and rings
+- AHCI command lists and command tables
+- NVMe submission/completion queues
+
+These regions are allocated as physically contiguous pages and are not managed by the PMM to avoid conflicts with device DMA operations.
