@@ -1,6 +1,6 @@
 # InsaneOS Tested (and untested) devices, and their status
 
-# Layout: <DEVICE>: <STATUS>
+# Layout: DEVICE: STATUS
 
 ## If theres somewhere a "???", it means not tested.
 
