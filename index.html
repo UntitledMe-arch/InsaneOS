@@ -1,274 +1,214 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>InsaneOS</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>InsaneOS</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-    <header class="site-header">
-        <div class="container">
-            <h1 class="site-title">InsaneOS</h1>
-            <p class="site-tagline">A custom x86_64 Unix-like operating system.</p>
-            <nav class="site-nav">
-                <a href="#features">Features</a>
-                <a href="#drivers">Drivers</a>
-                <a href="#build">Build</a>
-                <a href="#usage">Usage</a>
-                <a href="#commands">Commands</a>
-                <a href="https://github.com/UntitledMe-arch/InsaneOS" target="_blank">GitHub</a>
-            </nav>
-        </div>
-    </header>
+<div class="page">
 
-    <main class="container">
+<nav class="sidebar">
+<div class="nav-header">
+<a href="#" class="logo">InsaneOS</a>
+</div>
+<ul class="nav-list">
+<li><a href="#overview">Overview</a></li>
+<li><a href="#build">Build</a></li>
+<li><a href="#drivers">Drivers</a></li>
+<li><a href="#syscalls">Syscalls</a></li>
+<li><a href="#commands">Shell Commands</a></li>
+<li><a href="#boot">Boot Flow</a></li>
+</ul>
+<div class="nav-footer">
+<a href="https://github.com/UntitledMe-arch/InsaneOS" target="_blank">GitHub</a>
+</div>
+</nav>
 
-        <section id="features">
-            <h2>Features</h2>
-            <div class="feature-grid">
-                <div class="feature-card">
-                    <h3>UEFI Boot</h3>
-                    <p>Custom UEFI bootloader (InBoot) loads the kernel, sets up paging, gathers boot info, and exits boot services.</p>
-                </div>
-                <div class="feature-card">
-                    <h3>Higher-Half Kernel</h3>
-                    <p>x86_64 monolithic kernel running in higher-half memory with full 4-level paging, GDT, and IDT.</p>
-                </div>
-                <div class="feature-card">
-                    <h3>CFS Filesystem</h3>
-                    <p>Custom RAM-backed filesystem mounted at <code>/ram</code> with integrity checking on boot.</p>
-                </div>
-                <div class="feature-card">
-                    <h3>ISH Shell</h3>
-                    <p>Interactive userspace shell with tab completion, command history, output redirection, and piping.</p>
-                </div>
-                <div class="feature-card">
-                    <h3>Modular Drivers</h3>
-                    <p>Storage, network, audio, GPU, and USB drivers — all configurable via Kconfig.</p>
-                </div>
-                <div class="feature-card">
-                    <h3>Syscall ABI</h3>
-                    <p>Custom <code>int 0x80</code> interface for filesystem, process, memory, and block device operations.</p>
-                </div>
-            </div>
-        </section>
+<main class="content">
 
-        <section id="drivers">
-            <h2>Supported Hardware</h2>
-            <table class="driver-table">
-                <thead>
-                    <tr>
-                        <th>Category</th>
-                        <th>Driver</th>
-                        <th>Status</th>
-                        <th>Config</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td>Storage</td>
-                        <td>VirtIO Block</td>
-                        <td class="status working">Working</td>
-                        <td><code>CONFIG_STORAGE_VIRTIO_BLK</code></td>
-                    </tr>
-                    <tr>
-                        <td>Storage</td>
-                        <td>AHCI SATA</td>
-                        <td class="status partial">Controller detected</td>
-                        <td><code>CONFIG_STORAGE_AHCI</code></td>
-                    </tr>
-                    <tr>
-                        <td>Storage</td>
-                        <td>NVMe SSD</td>
-                        <td class="status partial">Controller detected</td>
-                        <td><code>CONFIG_STORAGE_NVME</code></td>
-                    </tr>
-                    <tr>
-                        <td>Storage</td>
-                        <td>ATA/IDE</td>
-                        <td class="status stub">Not working</td>
-                        <td><code>CONFIG_STORAGE_ATA</code></td>
-                    </tr>
-                    <tr>
-                        <td>Storage</td>
-                        <td>SD/MMC</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_STORAGE_SDMMC</code></td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>Intel e1000e</td>
-                        <td class="status working">Detected in QEMU</td>
-                        <td><code>CONFIG_NET_E1000E</code></td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>Realtek RTL8111</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_NET_RTL8111</code></td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>Intel E1000</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_NET_E1000</code></td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>RTL8139</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_NET_RTL8139</td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>NE2000</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_NET_NE2000</code></td>
-                    </tr>
-                    <tr>
-                        <td>Network</td>
-                        <td>VirtIO Net</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_NET_VIRTIO</code></td>
-                    </tr>
-                    <tr>
-                        <td>Audio</td>
-                        <td>Intel HD Audio</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_AUDIO_HDA</code></td>
-                    </tr>
-                    <tr>
-                        <td>Audio</td>
-                        <td>AC'97</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_AUDIO_AC97</code></td>
-                    </tr>
-                    <tr>
-                        <td>USB</td>
-                        <td>xHCI USB 3.0</td>
-                        <td class="status partial">Controller detected</td>
-                        <td><code>CONFIG_USB_XHCI</code></td>
-                    </tr>
-                    <tr>
-                        <td>Graphics</td>
-                        <td>UEFI GOP</td>
-                        <td class="status working">Working</td>
-                        <td><code>CONFIG_FB_GOP</code></td>
-                    </tr>
-                    <tr>
-                        <td>Graphics</td>
-                        <td>VGA Text Mode</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_FB_VGA_TEXT</code></td>
-                    </tr>
-                    <tr>
-                        <td>Misc</td>
-                        <td>CMOS RTC</td>
-                        <td class="status working">Working</td>
-                        <td><code>CONFIG_DRV_RTC</code></td>
-                    </tr>
-                    <tr>
-                        <td>Misc</td>
-                        <td>PC Speaker</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_DRV_SPEAKER</code></td>
-                    </tr>
-                    <tr>
-                        <td>Misc</td>
-                        <td>PS/2 Mouse</td>
-                        <td class="status stub">???</td>
-                        <td><code>CONFIG_DRV_MOUSE</code></td>
-                    </tr>
-                </tbody>
-            </table>
-        </section>
+<article class="doc-section" id="overview">
+<h1>InsaneOS</h1>
+<p class="subtitle">A custom x86_64 Unix-like operating system.</p>
 
-        <section id="build">
-            <h2>Build</h2>
-            <p>Required: gcc, nasm, xorriso, mtools, qemu-system-x86_64, OVMF.</p>
-            <div class="code-block">
-<pre><code class="bash">git clone https://github.com/UntitledMe-arch/InsaneOS.git
+<p>InsaneOS is a from-scratch x86_64 operating system. It boots via UEFI using a custom bootloader (InBoot), runs a monolithic kernel in higher-half memory, and provides a userspace shell (ISH) with CFS filesystem support.</p>
+
+<ul class="feature-list">
+<li><strong>UEFI boot</strong> via InBoot with GOP framebuffer and ACPI table parsing</li>
+<li><strong>Higher-half kernel</strong> with GDT, IDT, 4-level paging (PML4)</li>
+<li><strong>CFS filesystem</strong> — custom in-memory filesystem mounted at <code>/ram</code></li>
+<li><strong>ISH shell</strong> — PID 2, with tab completion, command history, pipes, and redirection</li>
+<li><strong>Modular drivers</strong> — storage, network, audio, GPU, all Kconfig-configurable</li>
+<li><strong>Custom syscall ABI</strong> — <code>int 0x80</code> interface for FS, process, memory, block I/O</li>
+</ul>
+</article>
+
+<section id="build">
+<h2>Build</h2>
+<p>Required tools: gcc, nasm, xorriso, mtools, qemu-system-x86_64, OVMF.</p>
+<div class="code-block">
+<pre><code>git clone https://github.com/UntitledMe-arch/InsaneOS.git
 cd InsaneOS
 
-make defconfig
-make menuconfig   # optional: interactive configuration
-make              # build kernel, bootloader, CFS, userspace
-make iso          # build bootable UEFI ISO
-make run          # run in QEMU + OVMF
-make debug        # run in QEMU with GDB stub
-make clean        # remove build artifacts</code></pre>
+make defconfig        # generate default .config
+make menuconfig       # optional: interactive configuration
+make                  # build kernel, bootloader, CFS, userspace
+make iso              # build bootable UEFI ISO
+make run              # run in QEMU + OVMF
+make debug            # run in QEMU with GDB stub
+make clean            # remove build artifacts</code></pre>
 </div>
-        </section>
+</section>
 
-        <section id="usage">
-            <h2>Usage</h2>
-            <p>Once booted, you'll be at the <code>ish-0.1#</code> prompt.</p>
-            <div class="split-grid">
-                <div class="code-block">
-<pre><code class="bash"><span class="prompt">ish-0.1# </span><span class="cmd">lsblk</span>
-NAME       TYPE    SECTORS      SIZE
-  vda        VirtIO  131072     64 MiB
-  mmcblk0   SD/MMC  0   0 MiB</code></pre>
-</div>
-                <div class="code-block">
-<pre><code class="bash"><span class="prompt">ish-0.1# </span><span class="cmd">mount vda /mnt</span>
-mounted vda on /ram/mnt
-<span class="prompt">ish-0.1# </span><span class="cmd">cat /mnt/vda</span>
-Hello from VirtIO disk!</code></pre>
-</div>
-                <div class="code-block">
-<pre><code class="bash"><span class="prompt">ish-0.1# </span><span class="cmd">lspci</span>
-<span class="prompt">ish-0.1# </span><span class="cmd">dmesg</span>
-<span class="prompt">ish-0.1# </span><span class="cmd">ps</span>
-<span class="prompt">ish-0.1# </span><span class="cmd">date</span>
-<span class="prompt">ish-0.1# </span><span class="cmd">hostname</span></code></pre>
-</div>
-            </div>
-        </section>
+<section id="drivers">
+<h2>Drivers</h2>
+<p>All drivers are configurable via <code>config/kconfig.in</code> and <code>.config</code>.</p>
+<table>
+<thead>
+<tr><th>Category</th><th>Driver</th><th>Status</th><th>Config</th></tr>
+</thead>
+<tbody>
+<tr><td>Storage</td><td>VirtIO Block</td><td class="status working">Working</td><td><code>CONFIG_STORAGE_VIRTIO_BLK</code></td></tr>
+<tr><td>Storage</td><td>AHCI SATA</td><td class="status partial">Controller detected</td><td><code>CONFIG_STORAGE_AHCI</code></td></tr>
+<tr><td>Storage</td><td>NVMe SSD</td><td class="status partial">Controller detected</td><td><code>CONFIG_STORAGE_NVME</code></td></tr>
+<tr><td>Storage</td><td>ATA/IDE</td><td class="status stub">Not working</td><td><code>CONFIG_STORAGE_ATA</code></td></tr>
+<tr><td>Storage</td><td>SD/MMC</td><td class="status stub">???</td><td><code>CONFIG_STORAGE_SDMMC</code></td></tr>
+<tr><td>Network</td><td>Intel e1000e</td><td class="status working">Detected in QEMU</td><td><code>CONFIG_NET_E1000E</code></td></tr>
+<tr><td>Network</td><td>Realtek RTL8111</td><td class="status stub">???</td><td><code>CONFIG_NET_RTL8111</code></td></tr>
+<tr><td>Network</td><td>Intel E1000</td><td class="status stub">???</td><td><code>CONFIG_NET_E1000</code></td></tr>
+<tr><td>Network</td><td>RTL8139</td><td class="status stub">???</td><td><code>CONFIG_NET_RTL8139</code></td></tr>
+<tr><td>Network</td><td>NE2000</td><td class="status stub">???</td><td><code>CONFIG_NET_NE2000</code></td></tr>
+<tr><td>Network</td><td>VirtIO Net</td><td class="status stub">???</td><td><code>CONFIG_NET_VIRTIO</code></td></tr>
+<tr><td>Audio</td><td>Intel HD Audio</td><td class="status stub">???</td><td><code>CONFIG_AUDIO_HDA</code></td></tr>
+<tr><td>Audio</td><td>AC'97</td><td class="status stub">???</td><td><code>CONFIG_AUDIO_AC97</code></td></tr>
+<tr><td>USB</td><td>xHCI USB 3.0</td><td class="status partial">Controller detected</td><td><code>CONFIG_USB_XHCI</code></td></tr>
+<tr><td>Graphics</td><td>UEFI GOP</td><td class="status working">Working</td><td><code>CONFIG_FB_GOP</code></td></tr>
+<tr><td>Graphics</td><td>VGA Text Mode</td><td class="status stub">???</td><td><code>CONFIG_FB_VGA_TEXT</code></td></tr>
+<tr><td>Misc</td><td>CMOS RTC</td><td class="status working">Working</td><td><code>CONFIG_DRV_RTC</code></td></tr>
+<tr><td>Misc</td><td>PC Speaker</td><td class="status stub">???</td><td><code>CONFIG_DRV_SPEAKER</code></td></tr>
+<tr><td>Misc</td><td>PS/2 Mouse</td><td class="status stub">???</td><td><code>CONFIG_DRV_MOUSE</code></td></tr>
+</tbody>
+</table>
+</section>
 
-        <section id="commands">
-            <h2>Shell Commands</h2>
-            <table class="cmd-table">
-                <thead>
-                    <tr><th>Command</th><th>Description</th></tr>
-                </thead>
-                <tbody>
-                    <tr><td><code>help</code></td><td>Show command list</td></tr>
-                    <tr><td><code>ls [dir]</code></td><td>List directory contents</td></tr>
-                    <tr><td><code>cd <dir></code></td><td>Change directory</td></tr>
-                    <tr><td><code>pwd</code></td><td>Print working directory</td></tr>
-                    <tr><td><code>cat <f></code></td><td>Show file contents</td></tr>
-                    <tr><td><code>hexdump <f></code></td><td>Hex + ASCII dump</td></tr>
-                    <tr><td><code>lsblk</code></td><td>List block devices</td></tr>
-                    <tr><td><code>mount <dev> [dir]</code></td><td>Mount a block device</td></tr>
-                    <tr><td><code>ps</code></td><td>List processes</td></tr>
-                    <tr><td><code>free</code></td><td>Show memory usage</td></tr>
-                    <tr><td><code>uptime</code></td><td>Time since boot</td></tr>
-                    <tr><td><code>date</code></td><td>Show RTC date and time</td></tr>
-                    <tr><td><code>reboot</code></td><td>Reboot the system</td></tr>
-                    <tr><td><code>shutdown</code></td><td>Power off the system</td></tr>
-                    <tr><td><code>lspci</code></td><td>List PCI devices</td></tr>
-                    <tr><td><code>dmesg</code></td><td>Show kernel boot log</td></tr>
-                </tbody>
-            </table>
-        </section>
-    </main>
+<section id="syscalls">
+<h2>Syscalls</h2>
+<p>InsaneOS uses <code>int 0x80</code> as its syscall interface. Registers: rax = syscall number, rdi/rsi/rdx/r10/r8/r9 = arguments, return in rax.</p>
+<table>
+<thead>
+<tr><th>#</th><th>Name</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td><code>SYS_EXIT</code></td><td>Exit process</td></tr>
+<tr><td>1</td><td><code>SYS_WRITE</code></td><td>Write to fd</td></tr>
+<tr><td>2</td><td><code>SYS_READ</code></td><td>Read from fd</td></tr>
+<tr><td>3</td><td><code>SYS_GETPID</code></td><td>Get PID</td></tr>
+<tr><td>4</td><td><code>SYS_SPAWN</code></td><td>Spawn user ELF</td></tr>
+<tr><td>5</td><td><code>SYS_WAITPID</code></td><td>Wait for process</td></tr>
+<tr><td>6</td><td><code>SYS_MKDIR</code></td><td>Create directory</td></tr>
+<tr><td>7</td><td><code>SYS_CREATE</code></td><td>Create file</td></tr>
+<tr><td>8</td><td><code>SYS_UNLINK</code></td><td>Delete file</td></tr>
+<tr><td>9</td><td><code>SYS_READFILE</code></td><td>Read file</td></tr>
+<tr><td>10</td><td><code>SYS_WRITEFILE</code></td><td>Write file</td></tr>
+<tr><td>11</td><td><code>SYS_STAT</code></td><td>File stat</td></tr>
+<tr><td>12</td><td><code>SYS_LIST</code></td><td>List directory</td></tr>
+<tr><td>13</td><td><code>SYS_PS</code></td><td>List processes</td></tr>
+<tr><td>14</td><td><code>SYS_MEMINFO</code></td><td>Memory info</td></tr>
+<tr><td>15</td><td><code>SYS_MOUNTINFO</code></td><td>Mount info</td></tr>
+<tr><td>16</td><td><code>SYS_REBOOT</code></td><td>Reboot</td></tr>
+<tr><td>17</td><td><code>SYS_SHUTDOWN</code></td><td>Shutdown</td></tr>
+<tr><td>18</td><td><code>SYS_FSCHECK</code></td><td>Filesystem integrity</td></tr>
+<tr><td>19</td><td><code>SYS_SERVICE</code></td><td>Service control</td></tr>
+<tr><td>20</td><td><code>SYS_YIELD</code></td><td>Yield CPU</td></tr>
+<tr><td>21</td><td><code>SYS_HOSTNAME</code></td><td>Hostname get/set</td></tr>
+<tr><td>22</td><td><code>SYS_LOGREAD</code></td><td>Read boot log</td></tr>
+<tr><td>23</td><td><code>SYS_CLEAR</code></td><td>Clear screen</td></tr>
+<tr><td>24</td><td><code>SYS_UPTIME</code></td><td>Uptime</td></tr>
+<tr><td>25</td><td><code>SYS_SLEEP</code></td><td>Sleep ms</td></tr>
+<tr><td>26</td><td><code>SYS_TIME</code></td><td>RTC time</td></tr>
+<tr><td>27</td><td><code>SYS_RENAME</code></td><td>Rename file</td></tr>
+<tr><td>28</td><td><code>SYS_PCI</code></td><td>PCI list</td></tr>
+<tr><td>29</td><td><code>SYS_BLKINFO</code></td><td>Block device info</td></tr>
+<tr><td>30</td><td><code>SYS_BLKREAD</code></td><td>Block read</td></tr>
+<tr><td>31</td><td><code>SYS_BLKWRITE</code></td><td>Block write</td></tr>
+</tbody>
+</table>
+</section>
 
-    <footer class="site-footer">
-        <div class="container">
-            <p>&copy; 2026 InsaneOS. Built in C17 and x86_64 assembly.</p>
-            <div class="social">
-                <a href="https://github.com/UntitledMe-arch/InsaneOS" target="_blank">GitHub</a>
-                <a href="https://github.com/UntitledMe-arch/InsaneOS/issues" target="_blank">Issues</a>
-                <a href="https://github.com/UntitledMe-arch/InsaneOS/releases" target="_blank">Releases</a>
-            </div>
-        </div>
-    </footer>
+<section id="commands">
+<h2>Shell Commands</h2>
+<p>ISH is PID 2. Built-in commands:</p>
+<table>
+<thead>
+<tr><th>Command</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>help</code></td><td>Show command list</td></tr>
+<tr><td><code>ls [dir]</code></td><td>List directory</td></tr>
+<tr><td><code>cd <dir></code></td><td>Change directory</td></tr>
+<tr><td><code>pwd</code></td><td>Print working directory</td></tr>
+<tr><td><code>cat <f></code></td><td>Show file contents</td></tr>
+<tr><td><code>hexdump <f></code></td><td>Hex + ASCII dump</td></tr>
+<tr><td><code>stat <f></code></td><td>File metadata</td></tr>
+<tr><td><code>cp <src> <dst></code></td><td>Copy file</td></tr>
+<tr><td><code>mv <src> <dst></code></td><td>Move / rename</td></tr>
+<tr><td><code>mkdir <d></code></td><td>Create directory</td></tr>
+<tr><td><code>touch <f></code></td><td>Create empty file</td></tr>
+<tr><td><code>rm <f></code></td><td>Remove file</td></tr>
+<tr><td><code>find <d> [n]</code></td><td>List paths under directory</td></tr>
+<tr><td><code>tree [dir]</code></td><td>Recursive tree</td></tr>
+<tr><td><code>ps</code></td><td>List processes</td></tr>
+<tr><td><code>free</code></td><td>Memory usage</td></tr>
+<tr><td><code>mount</code></td><td>Show mounts</td></tr>
+<tr><td><code>mount <dev> [dir]</code></td><td>Mount block device</td></tr>
+<tr><td><code>uptime</code></td><td>Time since boot</td></tr>
+<tr><td><code>date</code></td><td>RTC date/time</td></tr>
+<tr><td><code>sleep <s></code></td><td>Sleep seconds</td></tr>
+<tr><td><code>reboot</code></td><td>Reboot</td></tr>
+<tr><td><code>shutdown</code></td><td>Power off</td></tr>
+<tr><td><code>lspci</code></td><td>List PCI devices</td></tr>
+<tr><td><code>dmesg</code></td><td>Kernel boot log</td></tr>
+<tr><td><code>hostname</code></td><td>Hostname</td></tr>
+<tr><td><code>version</code></td><td>OS version</td></tr>
+<tr><td><code>uname</code></td><td>System info</td></tr>
+<tr><td><code>echo <text></code></td><td>Print arguments</td></tr>
+<tr><td><code>clear</code></td><td>Clear screen</td></tr>
+<tr><td><code>history</code></td><td>Command history</td></tr>
+<tr><td><code>which <c></code></td><td>Check command exists</td></tr>
+<tr><td><code>time <cmd></code></td><td>Measure command time</td></tr>
+</tbody>
+</table>
+<p>Output redirection and piping are supported:</p>
+<div class="code-block">
+<pre><code>ish-0.1# ls > /tmp/filelist.txt
+ish-0.1# cat /tmp/filelist.txt | wc</code></pre>
+</div>
+</section>
+
+<section id="boot">
+<h2>Boot Flow</h2>
+<ol>
+<li><strong>UEFI</strong> loads <code>EFI/BOOT/BOOTX64.EFI</code> (InBoot bootloader).</li>
+<li><strong>InBoot</strong> loads <code>/kernel.elf</code> and <code>/cfs.img</code>, builds page tables, exits boot services, jumps to kernel entry.</li>
+<li><strong>Stage 1</strong> — GDT, IDT, PCI, CPU, PMM, PIC, PIT, keyboard, VMM, framebuffer, ACPI, heap, driver init.</li>
+<li><strong>Stage 2</strong> — Unpack CFS at <code>/ram</code>, load modules, verify integrity, spawn PID 0, start init as PID 1.</li>
+<li><strong>Init (PID 1)</strong> — Creates <code>/dev</code>, <code>/proc</code>, <code>/tmp</code>, enumerates block devices, starts services from <code>/etc/services/main.iserv</code>, starts ISH.</li>
+<li><strong>ISH (PID 2)</strong> — Presents <code>ish-0.1#</code> prompt.</li>
+</ol>
+</section>
+
+</main>
+
+<footer class="site-footer">
+<div class="container">
+<p>&copy; 2026 InsaneOS. Built in C17 and x86_64 assembly.</p>
+<p><a href="https://github.com/UntitledMe-arch/InsaneOS" target="_blank">GitHub</a> · <a href="https://github.com/UntitledMe-arch/InsaneOS/issues" target="_blank">Issues</a> · <a href="https://github.com/UntitledMe-arch/InsaneOS/releases" target="_blank">Releases</a></p>
+</div>
+</footer>
+
+</div>
 
 </body>
 </html>
