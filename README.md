@@ -10,6 +10,11 @@ InsaneOS is a X86_64 Unix-like OS.
 - Languages: C17 + x86_64 assembly
 - Toolchain: GCC + GNU binutils (+ `nasm` for a few stubs if needed)
 
+## Looking for testers
+Were looking for testers for individual pieces of hardware at this moment.
+
+See (The tested device list)[TestedDevices.md] for more information.
+
 ## Project layout
 
 ```

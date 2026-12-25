@@ -38,6 +38,8 @@
 #define SYS_RENAME      27
 #define SYS_PCI         28
 #define SYS_BLKINFO     29
+#define SYS_BLKREAD     30
+#define SYS_BLKWRITE    31
 
 /* fd values for SYS_WRITE / SYS_READ */
 #define STDIN_FD  0

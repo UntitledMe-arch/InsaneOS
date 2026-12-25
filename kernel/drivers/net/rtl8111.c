@@ -73,6 +73,10 @@ int rtl8111_detect(uint16_t io_base, uint16_t device_id) {
     if (!rtl8111_is_known_device(device_id))
         return -1;
 
+    /* rtl8111 uses I/O port access. Skip port 0 to avoid GPF. */
+    if (io_base == 0)
+        return -1;
+
     /* Sanity check: read a register */
     uint16_t id = rtl8111_read16(0x00);
     if (id == 0xFFFF || id == 0x0000)

@@ -64,7 +64,11 @@ blk_device_t *blk_get(int idx) {
 int blk_count(void) { return blk_device_count; }
 
 int blk_read(const char *name, uint64_t lba, uint8_t *buf, uint16_t count) {
-    int idx = blk_find(name);
+    /* Strip /dev/ prefix if present */
+    const char *devname = name;
+    if (kstrncmp(name, "/dev/", 5) == 0)
+        devname = name + 5;
+    int idx = blk_find(devname);
     if (idx < 0) return -1;
     blk_device_t *dev = blk_devices[idx];
     if (!dev || !dev->read_sectors) return -1;
@@ -72,7 +76,11 @@ int blk_read(const char *name, uint64_t lba, uint8_t *buf, uint16_t count) {
 }
 
 int blk_write(const char *name, uint64_t lba, const uint8_t *buf, uint16_t count) {
-    int idx = blk_find(name);
+    /* Strip /dev/ prefix if present */
+    const char *devname = name;
+    if (kstrncmp(name, "/dev/", 5) == 0)
+        devname = name + 5;
+    int idx = blk_find(devname);
     if (idx < 0) return -1;
     blk_device_t *dev = blk_devices[idx];
     if (!dev || !dev->write_sectors) return -1;

@@ -6,7 +6,7 @@
 #include "syscall.h"
 
 static inline long sys3(long n, long a1, long a2, long a3) {
-    long ret;
+    long ret = 0;
     __asm__ volatile ("int $0x80" : "=a"(ret)
                       : "a"(n), "D"(a1), "S"(a2), "d"(a3)
                       : "rcx", "r11", "memory");
@@ -14,6 +14,13 @@ static inline long sys3(long n, long a1, long a2, long a3) {
 }
 static inline long sys0(long n) { return sys3(n, 0, 0, 0); }
 static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
+
+static inline long sys1(long n, long a1) { return sys3(n, a1, 0, 0); }
+
+static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static void scpy(char *d, const char *s, int cap) {
+    int i = 0; while (i < cap - 1 && s[i]) { d[i] = s[i]; i++; } d[i] = 0;
+}
 
 static void out(const char *s) {
     long n = 0; while (s[n]) n++;
@@ -128,6 +135,20 @@ void _start(void) {
     sys3(SYS_MKDIR, (long)"/dev", 0, 0);
     sys3(SYS_MKDIR, (long)"/proc", 0, 0);
     sys3(SYS_MKDIR, (long)"/tmp", 0, 0);
+
+    /* Create /dev entries for block devices */
+    {
+        static sys_blkinfo_t info[16];
+        long ni = sys2(SYS_BLKINFO, (long)info, sizeof(info));
+        for (long i = 0; i < ni; i++) {
+            char devpath[64];
+            scpy(devpath, "/dev/", sizeof(devpath));
+            int l = slen(devpath);
+            scpy(devpath + l, info[i].name, sizeof(devpath) - l);
+            /* Create an empty file representing the block device */
+            sys1(SYS_CREATE, (long)devpath);
+        }
+    }
 
     out("[Init] Checking for errors...\n");
     if (sys0(SYS_FSCHECK) != 0) {

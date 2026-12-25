@@ -45,8 +45,11 @@ static int e1000e_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                           void *ctx) {
     (void)bus; (void)slot; (void)func; (void)vendor;
     (void)device; (void)ctx;
+    /* e1000e uses I/O port access, skip MMIO BARs (> 0xFFFF) */
+    if (bar > 0xFFFF)
+        return 0;
     e1000e_init(bar, vendor, device);
-    return 1;
+    return e1000e_available() ? 1 : 0;
 }
 
 static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
@@ -54,8 +57,11 @@ static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                            void *ctx) {
     (void)bus; (void)slot; (void)func; (void)vendor;
     (void)device; (void)ctx;
+    /* rtl8111 uses I/O port access, skip MMIO BARs (> 0xFFFF) and port 0 */
+    if (bar > 0xFFFF || bar == 0)
+        return 0;
     rtl8111_init((uint16_t)bar, vendor, device);
-    return 1;
+    return rtl8111_available() ? 1 : 0;
 }
 
 /* Stage 1: bring up the core kernel subsystems in dependency order. */

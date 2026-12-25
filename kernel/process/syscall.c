@@ -348,6 +348,35 @@ uint64_t syscall_dispatch(void *void_frame) {
         break;
     }
 
+    case SYS_BLKREAD: {
+        if (!user_range_ok(a2, a3)) { f->rax = (uint64_t)-1; break; }
+        /* a1: device name, a2: buffer, a3: sector count, a4: start sector */
+        char devname[32];
+        if (!user_range_ok(a1, 1)) { f->rax = (uint64_t)-1; break; }
+        const char *s = (const char*)(uintptr_t)a1;
+        size_t n = 0;
+        while (n + 1 < sizeof(devname) && s[n]) { devname[n] = s[n]; n++; }
+        devname[n] = 0;
+        uint64_t lba = a4;
+        uint16_t count = (uint16_t)a3;
+        f->rax = blk_read(devname, lba, (uint8_t*)(uintptr_t)a2, count);
+        break;
+    }
+
+    case SYS_BLKWRITE: {
+        if (!user_range_ok(a2, a3)) { f->rax = (uint64_t)-1; break; }
+        char devname[32];
+        if (!user_range_ok(a1, 1)) { f->rax = (uint64_t)-1; break; }
+        const char *s = (const char*)(uintptr_t)a1;
+        size_t n = 0;
+        while (n + 1 < sizeof(devname) && s[n]) { devname[n] = s[n]; n++; }
+        devname[n] = 0;
+        uint64_t lba = a4;
+        uint16_t count = (uint16_t)a3;
+        f->rax = blk_write(devname, lba, (const uint8_t*)(uintptr_t)a2, count);
+        break;
+    }
+
     case SYS_RENAME: {
         char path2[CFS_MAX_PATH];
         if (get_path(a1, path, sizeof(path)) != 0 ||

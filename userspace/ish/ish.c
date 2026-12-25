@@ -35,6 +35,24 @@ static long sys_blkinfo(sys_blkinfo_t *buf, int max) {
     return sys2(SYS_BLKINFO, (long)buf, (long)(max * sizeof(sys_blkinfo_t)));
 }
 
+static long sys_blkread(const char *dev, uint64_t lba, void *buf, uint16_t count, uint64_t sector) {
+    register long r10 __asm__("r10") = sector;
+    long ret;
+    __asm__ volatile ("int $0x80" : "=a"(ret)
+                      : "a"(30), "D"(dev), "S"(buf), "d"(count), "r"(r10)
+                      : "rcx", "r11", "memory");
+    return ret;
+}
+
+static long sys_blkwrite(const char *dev, uint64_t lba, const void *buf, uint16_t count, uint64_t sector) {
+    register long r10 __asm__("r10") = sector;
+    long ret;
+    __asm__ volatile ("int $0x80" : "=a"(ret)
+                      : "a"(31), "D"(dev), "S"(buf), "d"(count), "r"(r10)
+                      : "rcx", "r11", "memory");
+    return ret;
+}
+
 /*
  * Output sink. When capture_len >= 0, command output is buffered so it can be
  * redirected to a file with > or >> instead of being printed.
@@ -500,7 +518,7 @@ static void cmd_help(void) {
         "  history     - show command history\n"
         "  ps          - list processes\n"
         "  free        - show memory usage\n"
-        "  mount       - show mounts\n"
+        "  mount [dev] [dir] - show mounts or mount a block device\n"
         "  uptime      - time since boot\n"
         "  date        - show RTC date and time\n"
         "  sleep <s>   - wait for seconds\n"
@@ -1012,10 +1030,74 @@ static void cmd_free(void) {
     long n = sys2(SYS_MEMINFO, (long)buf, sizeof(buf) - 1);
     if (n > 0) { buf[n] = 0; out(buf); }
 }
-static void cmd_mount(void) {
-    static char buf[512];
-    long n = sys2(SYS_MOUNTINFO, (long)buf, sizeof(buf) - 1);
-    if (n > 0) { buf[n] = 0; out(buf); }
+static void cmd_mount(const char *arg) {
+    char dev[LINE_MAX], target[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, dev, sizeof(dev))) {
+        /* No arguments: show current mounts */
+        static char buf[512];
+        long n = sys2(SYS_MOUNTINFO, (long)buf, sizeof(buf) - 1);
+        if (n > 0) { buf[n] = 0; out(buf); }
+        return;
+    }
+    if (!next_tok(&p, target, sizeof(target))) {
+        err("mount: missing mount point\n");
+        return;
+    }
+
+    /* Resolve device path: allow /dev/sda or just sda */
+    char devpath[160];
+    if (starts(dev, "/dev/")) scpy(devpath, dev + 5, sizeof(devpath));
+    else if (starts(dev, "/dev")) scpy(devpath, dev + 4, sizeof(devpath));
+    else scpy(devpath, dev, sizeof(devpath));
+
+    /* Read first sector of the device to check for a filesystem */
+    static char sector[512];
+    long r = sys_blkread(devpath, 0, sector, 1, 0);
+    if (r < 0) { err("mount: cannot read device "); err(dev); err("\n"); return; }
+
+    /* Create mount point directory */
+    char mntpath[160];
+    /* Skip leading slashes in target */
+    const char *t = target;
+    while (*t == '/') t++;
+    if (t[0] == 0) scpy(mntpath, "/ram", sizeof(mntpath));
+    else if (starts(t, "ram/")) { scpy(mntpath, "/ram/", sizeof(mntpath)); int l = slen(mntpath); scpy(mntpath + l, t + 4, sizeof(mntpath) - l); }
+    else { scpy(mntpath, "/ram/", sizeof(mntpath)); int l = slen(mntpath); scpy(mntpath + l, t, sizeof(mntpath) - l); }
+    sys1(SYS_MKDIR, (long)mntpath);
+
+    /* For now, expose the device as a file at the mount point */
+    static char devfile[512 * 16]; /* up to 8 sectors */
+    long total = 0;
+    sys_blkinfo_t info[16];
+    long ni = sys_blkinfo(info, 16);
+    uint64_t sectors = 0;
+    for (long i = 0; i < ni; i++) {
+        if (streq(info[i].name, dev)) { sectors = info[i].sector_count; break; }
+    }
+    if (sectors == 0) {
+        err("mount: unknown device "); err(dev); err("\n"); return;
+    }
+    if (sectors > 16) sectors = 16; /* limit to 8 KiB for now */
+
+    for (uint64_t s = 0; s < sectors; s++) {
+        long rr = sys_blkread(devpath, s, devfile + total * 512, 1, s);
+        if (rr < 0) break;
+        total++;
+    }
+
+    /* Write as a file at mount point */
+    char file[160];
+    scpy(file, mntpath, sizeof(file));
+    int l = slen(file);
+    if (l > 0 && file[l-1] != '/') { file[l] = '/'; file[l+1] = 0; }
+    scpy(file + l + 1, dev, sizeof(file) - l - 1);
+
+    if (sys3(SYS_WRITEFILE, (long)file, (long)devfile, (long)(total * 512)) < 0) {
+        err("mount: cannot write to "); err(mntpath); err("\n");
+    } else {
+        out("mounted "); out(dev); out(" on "); out(mntpath); out("\n");
+    }
 }
 
 static void cmd_uptime(void) {
@@ -1151,7 +1233,7 @@ static void run_cmd(const char *line) {
     else if (streq(cmd, "history")) cmd_history();
     else if (streq(cmd, "ps")) cmd_ps();
     else if (streq(cmd, "free")) cmd_free();
-    else if (streq(cmd, "mount")) cmd_mount();
+    else if (streq(cmd, "mount")) cmd_mount(arg);
     else if (streq(cmd, "uptime")) cmd_uptime();
     else if (streq(cmd, "date")) cmd_date();
     else if (streq(cmd, "sleep")) cmd_sleep(arg);
