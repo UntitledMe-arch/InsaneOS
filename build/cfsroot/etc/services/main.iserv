@@ -1,0 +1,63 @@
+# InsaneOS service configuration
+# Format: [service.<name>] sections with key=value
+# PID 1 reads this file and starts every enabled internal service.
+
+[service.console]
+name=console
+description=Framebuffer and serial console
+enabled=true
+type=internal
+
+[service.keyboard]
+name=keyboard
+description=PS/2 keyboard input
+enabled=true
+type=internal
+
+[service.logger]
+name=logger
+description=Retained kernel boot log
+enabled=true
+type=internal
+
+[service.memstat]
+name=memstat
+description=Memory statistics publisher
+enabled=true
+type=internal
+
+[service.procfs]
+name=procfs
+description=Process information filesystem
+enabled=true
+type=internal
+
+[service.devfs]
+name=devfs
+description=Device node service
+enabled=true
+type=internal
+
+[service.tmpfs]
+name=tmpfs
+description=Temporary file service
+enabled=true
+type=internal
+
+[service.hostname]
+name=hostname
+description=System hostname
+enabled=true
+type=internal
+
+[service.health]
+name=health
+description=Periodic system health snapshot
+enabled=true
+type=internal
+
+[service.scheduler]
+name=scheduler
+description=Process scheduler monitor
+enabled=true
+type=internal
