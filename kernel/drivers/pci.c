@@ -100,23 +100,93 @@ uint64_t pci_read_bar(uint8_t bus, uint8_t slot, uint8_t func, int bar_index) {
     uint8_t offset = 0x10 + bar_index * 4;
     uint32_t bar = pci_read32(bus, slot, func, offset);
 
-    /* Check if BAR is implemented (write-read back test would be ideal,
-     * but we just check for nonzero) */
+    /* Check if BAR is implemented */
     if (bar == 0 || bar == 0xFFFFFFFF)
         return 0;
 
     if (bar & 0x1) {
-        /* I/O space BAR: bits [31:2] are the address */
+        /* I/O space BAR */
         return (uint64_t)(bar & ~0x3u);
     } else {
-        /* MMIO space BAR: bits [31:4] are the address */
+        /* MMIO space BAR */
         uint64_t base = (uint64_t)(bar & ~0xFu);
-        /* Handle 64-bit BAR (type 1) */
         uint8_t type = (bar >> 1) & 0x3;
         if (type == 2 && bar_index < 5) {
             uint32_t bar_hi = pci_read32(bus, slot, func, offset + 4);
             base |= ((uint64_t)bar_hi) << 32;
         }
         return base;
+    }
+}
+
+/* Find the first PCI device matching vendor ID.
+ * Returns 1 if found, 0 if not. */
+int pci_find_by_vendor(uint16_t vendor,
+                       uint8_t *bus, uint8_t *slot, uint8_t *func,
+                       uint16_t *device) {
+    for (int i = 0; i < device_count; i++) {
+        if (devices[i].vendor == vendor) {
+            if (bus)   *bus   = devices[i].bus;
+            if (slot)  *slot  = devices[i].slot;
+            if (func)  *func  = devices[i].func;
+            if (device) *device = devices[i].device;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Callback type for PCI BAR iteration. */
+typedef int (*pci_bar_cb_t)(uint8_t bus, uint8_t slot, uint8_t func,
+                            uint64_t bar, uint16_t vendor, uint16_t device,
+                            void *ctx);
+
+/* Iterate over all PCI devices matching class/subclass/prog.
+ * For each match, call cb with every valid BAR.
+ * Returns non-zero to stop iteration early. */
+void pci_for_each_bar(uint8_t classc, uint8_t subclass, uint8_t prog,
+                      pci_bar_cb_t cb, void *ctx) {
+    for (int i = 0; i < device_count; i++) {
+        if ((classc == 0xFF || devices[i].classc == classc) &&
+            (subclass == 0xFF || devices[i].subclass == subclass) &&
+            (prog == 0xFF || devices[i].prog == prog)) {
+            /* Scan BARs from 5 down to 0: MMIO BARs are typically at higher
+             * indices, and I/O BARs at lower indices. We want MMIO first. */
+            for (int b = 5; b >= 0; b--) {
+                uint64_t bar = pci_read_bar(devices[i].bus,
+                                            devices[i].slot,
+                                            devices[i].func, b);
+                if (bar && bar != 0xFFFFFFFF) {
+                    int stop = cb(devices[i].bus, devices[i].slot,
+                                  devices[i].func, bar,
+                                  devices[i].vendor, devices[i].device,
+                                  ctx);
+                    if (stop)
+                        return;
+                }
+            }
+        }
+    }
+}
+
+/* Iterate over all PCI devices matching vendor ID. */
+void pci_for_each_vendor(uint16_t vendor,
+                         pci_bar_cb_t cb, void *ctx) {
+    for (int i = 0; i < device_count; i++) {
+        if (devices[i].vendor == vendor) {
+            for (int b = 0; b < 6; b++) {
+                uint64_t bar = pci_read_bar(devices[i].bus,
+                                            devices[i].slot,
+                                            devices[i].func, b);
+                if (bar && bar != 0xFFFFFFFF) {
+                    int stop = cb(devices[i].bus, devices[i].slot,
+                                  devices[i].func, bar,
+                                  devices[i].vendor, devices[i].device,
+                                  ctx);
+                    if (stop)
+                        return;
+                }
+            }
+        }
     }
 }

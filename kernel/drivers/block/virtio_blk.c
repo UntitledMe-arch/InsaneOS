@@ -93,9 +93,11 @@ static inline void virtio_notify_queue(uint16_t idx) {
 
 int virtio_blk_detect(uint16_t io_base) {
     virtio_blk_io_base = io_base;
-    /* Check if this is a VirtIO device by reading status */
-    uint8_t st = inb(io_base + VIRTIO_PCI_STATUS);
-    return (st == 0xFF || st == 0x00) ? -1 : 0;
+    /* Device already verified via PCI vendor ID (0x1AF4) before calling init.
+     * Read status register via MMIO to confirm the device responds. */
+    uint8_t st = *(volatile uint8_t *)(uintptr_t)phys_to_hhdm(
+        (uint64_t)io_base + VIRTIO_PCI_STATUS);
+    return (st == 0xFF) ? -1 : 0;
 }
 
 void virtio_blk_init(uint16_t io_base) {

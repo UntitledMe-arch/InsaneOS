@@ -65,12 +65,8 @@ KERNEL_SRCS_C := \
 	kernel/drivers/gpu/bochs.c \
 	kernel/drivers/misc/speaker.c \
 	kernel/drivers/misc/mouse.c \
-	kernel/drivers/net/ne2000.c \
-	kernel/drivers/net/rtl8139.c \
-	kernel/drivers/net/virtio_net.c \
 	kernel/drivers/net/e1000.c \
 	kernel/drivers/block/blkdev.c \
-	kernel/drivers/keyboard/usb_kbd.c \
 	kernel/fs/cfs.c \
 	kernel/process/proc.c \
 	kernel/process/userelf.c \

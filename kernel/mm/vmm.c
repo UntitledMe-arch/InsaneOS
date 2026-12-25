@@ -2,7 +2,7 @@
 
 static uint64_t *kernel_pml4 = NULL;
 static uint64_t kernel_pml4_phys = 0;
-static uint64_t g_hhdm = 0;
+uint64_t g_hhdm = 0;
 
 /* Optional hook used while building a user address space so the process can
  * track every physical page (including page tables) it owns. */

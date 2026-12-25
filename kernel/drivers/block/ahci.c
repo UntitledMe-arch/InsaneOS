@@ -189,23 +189,22 @@ void ahci_init(uint64_t mmio_base) {
         return;
     }
 
-    ahci_probe_ports();
-
-    /* Start each port that has a SATA device */
+    /* Start each implemented port and probe for devices */
     for (uint32_t p = 0; p < ahci_port_count; p++) {
         if (!(ahci_ports_implemented & (1u << p))) continue;
-        if (ahci_port_types[p] != 1) continue;
 
         uint32_t cmd = ahci_port_read32(p, AHCI_PORT_CMD);
-        /* Reset then start */
+        /* Stop port first */
         cmd &= ~(CMD_ST | CMD_FRE | CMD_CLO | CMD_ICC_ACTIVE);
         ahci_port_write32(p, AHCI_PORT_CMD, cmd);
         for (volatile int i = 0; i < 1000; i++) {}
 
+        /* Enable FIS receive */
         cmd |= CMD_FRE;
         ahci_port_write32(p, AHCI_PORT_CMD, cmd);
         for (volatile int i = 0; i < 1000; i++) {}
 
+        /* Start port */
         cmd |= CMD_ST;
         ahci_port_write32(p, AHCI_PORT_CMD, cmd);
         for (volatile int i = 0; i < 10000; i++) {}
@@ -220,22 +219,46 @@ void ahci_init(uint64_t mmio_base) {
             continue;
         }
 
-        /* Register this port as a block device */
-        blk_device_t *bd = &ahci_blk_devs[ahci_blk_count];
-        kmemset(bd, 0, sizeof(*bd));
-        kstrncpy(bd->name, "sda", sizeof(bd->name));
-        bd->name[3] = 'a' + (char)p;
-        bd->type = BLK_TYPE_AHCI;
-        bd->port = (uint8_t)p;
-        bd->sector_size_shift = 9; /* 512 bytes */
-        bd->sector_count = 0; /* capacity unknown without IDENTIFY */
+        /* Now probe device signature */
+        uint32_t sig = ahci_port_read32(p, AHCI_PORT_SIG);
+        uint32_t ssts = ahci_port_read32(p, AHCI_PORT_SSTS);
 
-        bd->read_sectors = (int (*)(uint64_t, uint8_t*, uint16_t))ahci_read_sectors;
-        bd->write_sectors = (int (*)(uint64_t, const uint8_t*, uint16_t))ahci_write_sectors;
-        bd->flush = (int (*)(void))ahci_flush_cache;
+        if (sig == AHCI_SIG_SATA) {
+            ahci_port_types[p] = 1;
+            kprintf("[Kernel] AHCI: port %u: SATA device (SSTS=0x%X)\n",
+                    p, ssts & 0x0F);
+        } else if (sig == AHCI_SIG_SATAPI) {
+            ahci_port_types[p] = 2;
+            kprintf("[Kernel] AHCI: port %u: SATAPI/optical device\n", p);
+        } else if (sig == 0xFFFFFFFF) {
+            ahci_port_types[p] = 0;
+            kprintf("[Kernel] AHCI: port %u: no device\n", p);
+        } else {
+            ahci_port_types[p] = 0;
+            kprintf("[Kernel] AHCI: port %u: unknown signature 0x%08X\n",
+                    p, sig);
+        }
 
-        int idx = blk_register(bd);
-        if (idx >= 0) ahci_blk_count++;
+        /* Register this port as a block device if it has a SATA device */
+        if (ahci_port_types[p] == 1) {
+            blk_device_t *bd = &ahci_blk_devs[ahci_blk_count];
+            kmemset(bd, 0, sizeof(*bd));
+            bd->name[0] = 's';
+            bd->name[1] = 'd';
+            bd->name[2] = 'a' + (char)p;
+            bd->name[3] = 0;
+            bd->type = BLK_TYPE_AHCI;
+            bd->port = (uint8_t)p;
+            bd->sector_size_shift = 9; /* 512 bytes */
+            bd->sector_count = 0; /* capacity unknown without IDENTIFY */
+
+            bd->read_sectors = (int (*)(uint64_t, uint8_t*, uint16_t))ahci_read_sectors;
+            bd->write_sectors = (int (*)(uint64_t, const uint8_t*, uint16_t))ahci_write_sectors;
+            bd->flush = (int (*)(void))ahci_flush_cache;
+
+            int idx = blk_register(bd);
+            if (idx >= 0) ahci_blk_count++;
+        }
     }
 
     ahci_ready = 1;
@@ -250,6 +273,52 @@ uint32_t ahci_get_port_count(void) { return ahci_port_count; }
 uint8_t ahci_port_type(uint32_t port) {
     if (port >= AHCI_MAX_PORTS) return 0;
     return ahci_port_types[port];
+}
+
+/* Start an AHCI port and probe for attached devices. */
+static void ahci_start_port(uint32_t p) {
+    uint32_t cmd = ahci_port_read32(p, AHCI_PORT_CMD);
+
+    /* Stop port first */
+    cmd &= ~(CMD_ST | CMD_FRE | CMD_CLO | CMD_ICC_ACTIVE);
+    ahci_port_write32(p, AHCI_PORT_CMD, cmd);
+    for (volatile int i = 0; i < 1000; i++) {}
+
+    /* Enable FIS receive */
+    cmd |= CMD_FRE;
+    ahci_port_write32(p, AHCI_PORT_CMD, cmd);
+    for (volatile int i = 0; i < 1000; i++) {}
+
+    /* Start port */
+    cmd |= CMD_ST;
+    ahci_port_write32(p, AHCI_PORT_CMD, cmd);
+    for (volatile int i = 0; i < 10000; i++) {}
+
+    /* Wait for FR (FIS Receive Running) */
+    for (volatile int i = 0; i < 10000; i++) {
+        if (ahci_port_read32(p, AHCI_PORT_CMD) & CMD_FR)
+            break;
+    }
+
+    /* Now probe device signature */
+    uint32_t sig = ahci_port_read32(p, AHCI_PORT_SIG);
+    uint32_t ssts = ahci_port_read32(p, AHCI_PORT_SSTS);
+
+    if (sig == AHCI_SIG_SATA) {
+        ahci_port_types[p] = 1;
+        kprintf("[Kernel] AHCI: port %u: SATA device (SSTS=0x%X)\n",
+                p, ssts & 0x0F);
+    } else if (sig == AHCI_SIG_SATAPI) {
+        ahci_port_types[p] = 2;
+        kprintf("[Kernel] AHCI: port %u: SATAPI/optical device\n", p);
+    } else if (sig == 0xFFFFFFFF) {
+        ahci_port_types[p] = 0;
+        kprintf("[Kernel] AHCI: port %u: no device\n", p);
+    } else {
+        ahci_port_types[p] = 0;
+        kprintf("[Kernel] AHCI: port %u: unknown signature 0x%08X\n",
+                p, sig);
+    }
 }
 
 /* Issue a READ DMA EXT command on an AHCI port using a command slot.

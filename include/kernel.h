@@ -65,6 +65,8 @@ void pmm_free_page(uint64_t phys);
 uint64_t pmm_free_pages(void);
 uint64_t pmm_total_pages(void);
 
+extern uint64_t g_hhdm;
+
 void vmm_init(boot_info_t *bi);
 void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 int vmm_map_page_in(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t flags);
@@ -110,7 +112,19 @@ void nvme_detect(void);
 int pci_find_by_class(uint8_t classc, uint8_t subclass, uint8_t prog,
                       uint8_t *bus, uint8_t *slot, uint8_t *func,
                       uint16_t *vendor, uint16_t *device);
+int pci_find_by_vendor(uint16_t vendor,
+                       uint8_t *bus, uint8_t *slot, uint8_t *func,
+                       uint16_t *device);
 uint64_t pci_read_bar(uint8_t bus, uint8_t slot, uint8_t func, int bar_index);
+
+/* Robust PCI iteration: calls cb for each valid BAR of each matching device.
+ * Returns non-zero to stop iteration early. */
+typedef int (*pci_bar_cb)(uint8_t bus, uint8_t slot, uint8_t func,
+                          uint64_t bar, uint16_t vendor, uint16_t device,
+                          void *ctx);
+void pci_for_each_bar(uint8_t classc, uint8_t subclass, uint8_t prog,
+                      pci_bar_cb cb, void *ctx);
+void pci_for_each_vendor(uint16_t vendor, pci_bar_cb cb, void *ctx);
 int rtc_read(int *year, int *month, int *day, int *hour, int *minute, int *second);
 
 #ifdef CONFIG_FB_GOP

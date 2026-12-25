@@ -24,10 +24,16 @@ static uint64_t heap_virt_cur = 0;
 static uint64_t heap_virt_limit = 0;
 
 void heap_init(void) {
-    /* Use a dedicated higher-half heap region */
-    heap_virt_base = 0xFFFF900000000000ULL;
+    /* Use a higher-half heap region within the HHDM-mapped area.
+     * vmm_init maps HHDM [g_hhdm, g_hhdm + 4 GiB). Use the top of that
+     * range so we don't collide with the kernel's own mappings. */
+    heap_virt_base = 0xFFFF800FF0000000ULL; /* ~16 MiB below the 4 GiB HHDM limit */
     heap_virt_cur = heap_virt_base;
     heap_virt_limit = heap_virt_base + (uint64_t)HEAP_MAX_PAGES * PAGE_SIZE;
+
+    if (heap_virt_limit > g_hhdm + 0x100000000ULL) {
+        heap_virt_limit = g_hhdm + 0x100000000ULL;
+    }
 
     /* Map initial pages */
     for (size_t i = 0; i < HEAP_INITIAL_PAGES; i++) {

@@ -1,6 +1,63 @@
 #include "kernel.h"
 #include "cfs.h"
 
+/* Callback wrappers for pci_for_each_bar - C compatible (no lambdas). */
+
+static int ahci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                        uint64_t bar, uint16_t vendor, uint16_t device,
+                        void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    ahci_init(bar);
+    return ahci_available() ? 1 : 0;
+}
+
+
+static int virtio_blk_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                              uint64_t bar, uint16_t vendor, uint16_t device,
+                              void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    virtio_blk_init((uint16_t)bar);
+    return 1;
+}
+
+static int hda_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                       uint64_t bar, uint16_t vendor, uint16_t device,
+                       void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    hda_init(bar, vendor, device);
+    return 1;
+}
+
+static int xhci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                        uint64_t bar, uint16_t vendor, uint16_t device,
+                        void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    xhci_init(bar, vendor, device);
+    return 1;
+}
+
+static int e1000e_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                          uint64_t bar, uint16_t vendor, uint16_t device,
+                          void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    e1000e_init(bar, vendor, device);
+    return 1;
+}
+
+static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                           uint64_t bar, uint16_t vendor, uint16_t device,
+                           void *ctx) {
+    (void)bus; (void)slot; (void)func; (void)vendor;
+    (void)device; (void)ctx;
+    rtl8111_init((uint16_t)bar, vendor, device);
+    return 1;
+}
+
 /* Stage 1: bring up the core kernel subsystems in dependency order. */
 static void stage1(const boot_info_t *bi) {
     kprintf("[InsaneOS] Entering the kernel stage\n");
@@ -83,71 +140,22 @@ static void stage1(const boot_info_t *bi) {
     virtio_net_init(0x3000);
 #endif
 #ifdef CONFIG_NET_E1000E
-    {
-        uint8_t bus, slot, func;
-        uint16_t vendor, device;
-        if (pci_find_by_class(0x02, 0x00, 0xFF, &bus, &slot, &func,
-                              &vendor, &device)) {
-            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
-            if (mmio)
-                e1000e_init(mmio, vendor, device);
-            else
-                kprintf("[Kernel] e1000e: no valid BAR\n");
-        } else {
-            kprintf("[Kernel] e1000e: no Intel Gigabit device found\n");
-        }
-    }
+    pci_for_each_bar(0x02, 0x00, 0xFF, e1000e_init_cb, NULL);
 #endif
 #ifdef CONFIG_NET_RTL8111
-    {
-        uint8_t bus, slot, func;
-        uint16_t vendor, device;
-        if (pci_find_by_class(0x02, 0x00, 0xFF, &bus, &slot, &func,
-                              &vendor, &device)) {
-            uint64_t io = pci_read_bar(bus, slot, func, 0);
-            if (io)
-                rtl8111_init((uint16_t)io, vendor, device);
-            else
-                kprintf("[Kernel] rtl8111: no valid BAR\n");
-        } else {
-            kprintf("[Kernel] rtl8111: no Realtek Gigabit device found\n");
-        }
-    }
+    pci_for_each_bar(0x02, 0x00, 0xFF, rtl8111_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_ATA
     ata_init();
 #endif
 #ifdef CONFIG_STORAGE_AHCI
-    {
-        uint8_t bus, slot, func;
-        uint16_t vendor, device;
-        if (pci_find_by_class(0x01, 0x06, 0x01, &bus, &slot, &func,
-                              &vendor, &device)) {
-            uint64_t mmio = 0;
-            /* AHCI controllers typically expose their MMIO BAR at index 5,
-             * but some use index 0-4. Scan all BARs for a valid MMIO base. */
-            for (int b = 5; b >= 0 && !mmio; b--) {
-                uint64_t bar = pci_read_bar(bus, slot, func, b);
-                if (bar)
-                    mmio = bar;
-            }
-            kprintf("[Kernel] AHCI: controller bus=%u slot=%u func=%u vendor=0x%04x device=0x%04x MMIO=0x%lX\n",
-                    bus, slot, func, vendor, device, (unsigned long)mmio);
-            if (mmio)
-                ahci_init(mmio);
-            else
-                kprintf("[Kernel] AHCI: no valid BAR\n");
-        } else {
-            kprintf("[Kernel] AHCI: no controller found\n");
-        }
-    }
+    pci_for_each_bar(0x01, 0x06, 0x01, ahci_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_NVME
-    nvme_init(0xF0000000);
-    nvme_register_devices();
+    nvme_detect();
 #endif
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
-    virtio_blk_init(0x3000);
+    pci_for_each_vendor(0x1AF4, virtio_blk_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_SDMMC
     sdmmc_init();
@@ -156,36 +164,10 @@ static void stage1(const boot_info_t *bi) {
     ac97_init();
 #endif
 #ifdef CONFIG_AUDIO_HDA
-    {
-        uint8_t bus, slot, func;
-        uint16_t vendor, device;
-        if (pci_find_by_class(0x04, 0x03, 0x00, &bus, &slot, &func,
-                              &vendor, &device)) {
-            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
-            if (mmio)
-                hda_init(mmio, vendor, device);
-            else
-                kprintf("[Kernel] HDA: no valid BAR\n");
-        } else {
-            kprintf("[Kernel] HDA: no controller found\n");
-        }
-    }
+    pci_for_each_bar(0x04, 0x03, 0xFF, hda_init_cb, NULL);
 #endif
 #ifdef CONFIG_USB_XHCI
-    {
-        uint8_t bus, slot, func;
-        uint16_t vendor, device;
-        if (pci_find_by_class(0x0C, 0x03, 0x30, &bus, &slot, &func,
-                              &vendor, &device)) {
-            uint64_t mmio = pci_read_bar(bus, slot, func, 0);
-            if (mmio)
-                xhci_init(mmio, vendor, device);
-            else
-                kprintf("[Kernel] xHCI: no valid BAR\n");
-        } else {
-            kprintf("[Kernel] xHCI: no controller found\n");
-        }
-    }
+    pci_for_each_bar(0x0C, 0x03, 0xFF, xhci_init_cb, NULL);
 #endif
 }
 
