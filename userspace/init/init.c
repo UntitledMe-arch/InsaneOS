@@ -70,7 +70,7 @@ static int start_services(const char *text) {
                     started++;
                 } else {
                     failed++;
-                    errout("[Init] Warning: service failed: ");
+                    errout("Warning: service failed: ");
                     errout(name);
                     errout("\n");
                 }
@@ -107,7 +107,7 @@ static int start_services(const char *text) {
         if (r == 0) started++;
         else {
             failed++;
-            errout("[Init] Warning: service failed: ");
+            errout("Warning: service failed: ");
             errout(name);
             errout("\n");
         }

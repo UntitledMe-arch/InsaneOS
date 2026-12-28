@@ -29,21 +29,21 @@ static int write_text(const char *path, const char *text) {
 
 static int svc_console(void) {
     /* Console service is healthy if either framebuffer or serial is present. */
-    kprintf_serial("[Service] console: framebuffer=%s serial=ready\n",
+    kprintf_serial("console: framebuffer=%s serial=ready\n",
             fb_available() ? "yes" : "no");
     return 0;
 }
 
 static int svc_keyboard(void) {
     if (!keyboard_irq_enabled()) return -1;
-    kprintf_serial("[Service] keyboard: PS/2 IRQ1 enabled\n");
+    kprintf_serial("keyboard: PS/2 IRQ1 enabled\n");
     return 0;
 }
 
 static int svc_logger(void) {
     size_t n = klog_boot_length();
     if (!n) return -1;
-    kprintf_serial("[Service] logger: %u bytes retained\n", (unsigned)n);
+    kprintf_serial("logger: %u bytes retained\n", (unsigned)n);
     return 0;
 }
 
@@ -58,7 +58,7 @@ static int svc_memstat(void) {
     append(buf, sizeof(buf), &pos, "\n");
     buf[pos] = 0;
     if (write_text("/ram/proc/meminfo", buf) != 0) return -2;
-    kprintf_serial("[Service] memstat: statistics published to /ram/proc/meminfo\n");
+    kprintf_serial("memstat: statistics published to /ram/proc/meminfo\n");
     return 0;
 }
 
@@ -71,7 +71,7 @@ static int svc_procfs(void) {
     append(buf, sizeof(buf), &pos, "\n");
     buf[pos] = 0;
     if (write_text("/ram/proc/uptime", buf) != 0) return -3;
-    kprintf_serial("[Service] procfs: /ram/proc populated\n");
+    kprintf_serial("procfs: /ram/proc populated\n");
     return 0;
 }
 
@@ -79,7 +79,7 @@ static int svc_devfs(void) {
     if (!cfs_exists("/ram/dev") && cfs_mkdir("/ram/dev") != 0) return -1;
     if (write_text("/ram/dev/console", "framebuffer+serial\n") != 0) return -2;
     if (write_text("/ram/dev/kbd", "ps2\n") != 0) return -3;
-    kprintf_serial("[Service] devfs: /ram/dev populated\n");
+    kprintf_serial("devfs: /ram/dev populated\n");
     return 0;
 }
 
@@ -88,14 +88,14 @@ static int svc_tmpfs(void) {
     const char probe[] = "ok";
     if (cfs_write_file("/ram/tmp/.probe", probe, sizeof(probe) - 1) < 0) return -2;
     if (cfs_unlink("/ram/tmp/.probe") != 0) return -3;
-    kprintf_serial("[Service] tmpfs: /ram/tmp writable\n");
+    kprintf_serial("tmpfs: /ram/tmp writable\n");
     return 0;
 }
 
 static int svc_hostname(void) {
     hostname_set("insaneos");
     if (write_text("/ram/proc/hostname", g_hostname) != 0) return -1;
-    kprintf_serial("[Service] hostname: %s\n", g_hostname);
+    kprintf_serial("hostname: %s\n", g_hostname);
     return 0;
 }
 
@@ -108,7 +108,7 @@ static int svc_health(void) {
     append(buf, sizeof(buf), &pos, "\n");
     buf[pos] = 0;
     if (write_text("/ram/proc/health", buf) != 0) return -1;
-    kprintf_serial("[Service] health: system snapshot recorded\n");
+    kprintf_serial("health: system snapshot recorded\n");
     return 0;
 }
 
@@ -116,7 +116,7 @@ static int svc_scheduler(void) {
     sys_procinfo_t list[16];
     int n = proc_list(list, 16);
     if (n < 1) return -1;
-    kprintf_serial("[Service] scheduler: %d process(es) tracked\n", n);
+    kprintf_serial("scheduler: %d process(es) tracked\n", n);
     return 0;
 }
 

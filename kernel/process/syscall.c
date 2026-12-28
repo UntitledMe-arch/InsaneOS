@@ -111,10 +111,12 @@ uint64_t syscall_dispatch(void *void_frame) {
             if (c < 0) {
                 /*
                  * The syscall gate runs with interrupts masked, so a plain
-                 * hlt would never be woken. Briefly enable interrupts so
-                 * keyboard IRQs and the timer can fire, then mask again.
+                 * hlt would never be woken. Enable interrupts, then halt.
+                 * Note: STI has a one-instruction delay on x86, so we place
+                 * a NOP between STI and HLT to ensure interrupts are
+                 * actually enabled before the CPU halts.
                  */
-                __asm__ volatile("sti; hlt; cli");
+                __asm__ volatile("sti; nop; hlt; cli");
                 continue;
             }
             buf[n++] = (char)c;

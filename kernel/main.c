@@ -3,16 +3,37 @@
 
 /* Callback wrappers for pci_for_each_bar - C compatible (no lambdas). */
 
+#ifdef CONFIG_STORAGE_AHCI
 static int ahci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
+                        uint64_t bar, uint16_t vendor, uint16_t device,
+                        void *ctx) {
+    (void)vendor; (void)device; (void)ctx;
+    /* AHCI is a bus-master DMA device: enable memory-space and bus-master
+     * in the PCI command register so the controller can DMA to RAM. */
+    uint32_t cmd32 = pci_read32(bus, slot, func, 0x04);
+    pci_write32(bus, slot, func, 0x04, cmd32 | 0x0006u);
+    ahci_init(bus, slot, func, bar);
+    return ahci_available() ? 1 : 0;
+}
+#endif
+
+#ifdef CONFIG_STORAGE_NVME
+static int nvme_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                         uint64_t bar, uint16_t vendor, uint16_t device,
                         void *ctx) {
     (void)bus; (void)slot; (void)func; (void)vendor;
     (void)device; (void)ctx;
-    ahci_init(bar);
-    return ahci_available() ? 1 : 0;
+    /* Skip BAR 0 (likely I/O port BAR) */
+    if (bar == 0)
+        return 0;
+    kprintf("[Kernel] NVMe: BAR=0x%lX\n", (unsigned long)bar);
+    nvme_init(bar);
+    nvme_register_devices();
+    return nvme_available() ? 1 : 0;
 }
+#endif
 
-
+#ifdef CONFIG_STORAGE_VIRTIO_BLK
 static int virtio_blk_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                               uint64_t bar, uint16_t vendor, uint16_t device,
                               void *ctx) {
@@ -21,7 +42,9 @@ static int virtio_blk_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
     virtio_blk_init((uint16_t)bar);
     return 1;
 }
+#endif
 
+#ifdef CONFIG_AUDIO_HDA
 static int hda_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                        uint64_t bar, uint16_t vendor, uint16_t device,
                        void *ctx) {
@@ -30,7 +53,9 @@ static int hda_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
     hda_init(bar, vendor, device);
     return 1;
 }
+#endif
 
+#ifdef CONFIG_USB_XHCI
 static int xhci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                         uint64_t bar, uint16_t vendor, uint16_t device,
                         void *ctx) {
@@ -39,7 +64,9 @@ static int xhci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
     xhci_init(bar, vendor, device);
     return 1;
 }
+#endif
 
+#ifdef CONFIG_NET_E1000E
 static int e1000e_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                           uint64_t bar, uint16_t vendor, uint16_t device,
                           void *ctx) {
@@ -51,7 +78,9 @@ static int e1000e_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
     e1000e_init(bar, vendor, device);
     return e1000e_available() ? 1 : 0;
 }
+#endif
 
+#ifdef CONFIG_NET_RTL8111
 static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                            uint64_t bar, uint16_t vendor, uint16_t device,
                            void *ctx) {
@@ -63,6 +92,7 @@ static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
     rtl8111_init((uint16_t)bar, vendor, device);
     return rtl8111_available() ? 1 : 0;
 }
+#endif
 
 /* Stage 1: bring up the core kernel subsystems in dependency order. */
 static void stage1(const boot_info_t *bi) {
@@ -71,10 +101,8 @@ static void stage1(const boot_info_t *bi) {
     kprintf("[Kernel] Loading kernel at LMA: 0x%lX, VMA: 0x%lX\n",
             (unsigned long)KERNEL_LMA, (unsigned long)KERNEL_VMA);
 
-    kprintf("[Kernel] Initializing GDT...\n");
+    kprintf("[Kernel] Initializing GDT and IDT...\n");
     gdt_init();
-
-    kprintf("[Kernel] Initializing IDT...\n");
     idt_init();
     syscall_init();
 
@@ -123,7 +151,7 @@ static void stage1(const boot_info_t *bi) {
 
     /* The heap needs both the physical allocator and higher-half paging. */
     heap_init();
-
+/* Oh no... */
 #ifdef CONFIG_DRV_SPEAKER
     speaker_init();
 #endif
@@ -158,7 +186,7 @@ static void stage1(const boot_info_t *bi) {
     pci_for_each_bar(0x01, 0x06, 0x01, ahci_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_NVME
-    nvme_detect();
+    pci_for_each_bar(0x01, 0x08, 0xFF, nvme_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
     pci_for_each_vendor(0x1AF4, virtio_blk_init_cb, NULL);
@@ -166,6 +194,13 @@ static void stage1(const boot_info_t *bi) {
 #ifdef CONFIG_STORAGE_SDMMC
     sdmmc_init();
 #endif
+
+    /* Scan whole-disk devices for MBR/GPT partitions and register them. */
+    for (int i = 0; i < blk_count(); i++) {
+        blk_device_t *bd = blk_get(i);
+        if (bd && !bd->is_partition)
+            blk_scan_partitions(bd);
+    }
 #ifdef CONFIG_AUDIO_AC97
     ac97_init();
 #endif

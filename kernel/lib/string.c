@@ -54,3 +54,67 @@ char *kstrncpy(char *dst, const char *src, size_t n) {
     for (; i < n; i++) dst[i] = '\0';
     return dst;
 }
+
+int ksnprintf(char *buf, size_t size, const char *fmt, ...) {
+    if (!size) return 0;
+    va_list ap;
+    va_start(ap, fmt);
+    size_t pos = 0;
+    for (const char *s = fmt; *s && pos + 1 < size; s++) {
+        if (*s != '%') { buf[pos++] = *s; continue; }
+        s++; /* consume '%' */
+        bool is64 = false;
+        while (*s == 'l') { is64 = true; s++; }
+        char c = *s;
+        if (!c) break;
+        if (c == 'c') {
+            if (pos + 1 < size) buf[pos++] = (char)va_arg(ap, int);
+        } else if (c == 's') {
+            const char *str = va_arg(ap, const char *);
+            while (*str && pos + 1 < size) buf[pos++] = *str++;
+        } else if (c == 'u' || c == 'd' || c == 'x') {
+            unsigned long long uval;
+            bool negd = false;
+            if (c == 'd') {
+                long long sv;
+                if (is64) sv = (long long)va_arg(ap, long long);
+                else      sv = (long)va_arg(ap, long);
+                if (sv < 0) { negd = true; uval = (unsigned long long)(-(sv + 1)) + 1ULL; }
+                else          uval = (unsigned long long)sv;
+            } else {
+                if (is64) uval = va_arg(ap, unsigned long long);
+                else      uval = (unsigned long)va_arg(ap, unsigned long);
+            }
+            char t[32];
+            int tn = 0;
+            unsigned int base = (c == 'x') ? 16u : 10u;
+            if (uval == 0) t[tn++] = '0';
+            while (uval) {
+                unsigned int d = (unsigned int)(uval % base);
+                t[tn++] = (d < 10) ? (char)('0' + d) : (char)('a' + d - 10);
+                uval /= base;
+            }
+            if (negd && pos + 1 < size) buf[pos++] = '-';
+            while (tn && pos + 1 < size) buf[pos++] = t[--tn];
+        } else if (c == 'p') {
+            void *ptr = va_arg(ap, void *);
+            unsigned long long v = (unsigned long long)(uintptr_t)ptr;
+            if (pos + 2 < size) { buf[pos++] = '0'; buf[pos++] = 'x'; }
+            char t[18];
+            int tn = 0;
+            if (v == 0) t[tn++] = '0';
+            while (v) {
+                unsigned int d = (unsigned int)(v % 16);
+                t[tn++] = (d < 10) ? (char)('0' + d) : (char)('a' + d - 10);
+                v /= 16;
+            }
+            while (tn && pos + 1 < size) buf[pos++] = t[--tn];
+        } else {
+            buf[pos++] = '%';
+            if (pos + 1 < size) buf[pos++] = c;
+        }
+    }
+    buf[pos] = '\0';
+    va_end(ap);
+    return (int)pos;
+}

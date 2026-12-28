@@ -17,11 +17,11 @@ int serial_tx_ready(void) { return (inb(COM1 + 5) & 0x20) != 0; }
 
 static void serial_raw_putc(char c) {
     if (c == '\n') {
-        while (!serial_tx_ready());
-        outb(COM1, '\r');
+        for (volatile int i = 0; i < 2000000; i++)
+            if (serial_tx_ready()) { outb(COM1, '\r'); break; }
     }
-    while (!serial_tx_ready());
-    outb(COM1, (uint8_t)c);
+    for (volatile int i = 0; i < 2000000; i++)
+        if (serial_tx_ready()) { outb(COM1, (uint8_t)c); break; }
 }
 
 void serial_putc(char c) { serial_raw_putc(c); }

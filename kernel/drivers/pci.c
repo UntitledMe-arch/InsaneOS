@@ -1,10 +1,17 @@
 #include "kernel.h"
 
-static uint32_t pci_read32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset) {
+uint32_t pci_read32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset) {
     uint32_t addr = (uint32_t)(1u<<31) | ((uint32_t)bus<<16) | ((uint32_t)slot<<11) |
                     ((uint32_t)func<<8) | (offset & 0xFC);
     outl(0xCF8, addr);
     return inl(0xCFC);
+}
+
+void pci_write32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t val) {
+    uint32_t addr = (uint32_t)(1u<<31) | ((uint32_t)bus<<16) | ((uint32_t)slot<<11) |
+                    ((uint32_t)func<<8) | (offset & 0xFC);
+    outl(0xCF8, addr);
+    outl(0xCFC, val);
 }
 static uint16_t pci_read16(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset) {
     uint32_t v = pci_read32(bus, slot, func, offset);
@@ -157,6 +164,9 @@ void pci_for_each_bar(uint8_t classc, uint8_t subclass, uint8_t prog,
                                             devices[i].slot,
                                             devices[i].func, b);
                 if (bar && bar != 0xFFFFFFFF) {
+                    kprintf("[Kernel] PCI: bus=%u slot=%u func=%u BAR%d=0x%lX\n",
+                            devices[i].bus, devices[i].slot, devices[i].func,
+                            b, (unsigned long)bar);
                     int stop = cb(devices[i].bus, devices[i].slot,
                                   devices[i].func, bar,
                                   devices[i].vendor, devices[i].device,

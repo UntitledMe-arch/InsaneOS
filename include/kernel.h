@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdarg.h>
+
+#include "block.h"
 #include "boot_info.h"
 #include "syscall.h"
 #include "config/auto.conf.h"
@@ -61,7 +64,9 @@ void halt_forever(void);
 /* memory */
 void pmm_init(boot_info_t *bi);
 uint64_t pmm_alloc_page(void);
+uint64_t pmm_alloc_pages_contig(uint64_t count);
 void pmm_free_page(uint64_t phys);
+void pmm_free_pages_contig(uint64_t phys, uint64_t count);
 uint64_t pmm_free_pages(void);
 uint64_t pmm_total_pages(void);
 
@@ -79,9 +84,28 @@ void vmm_destroy_user_pml4(uint64_t pml4_phys);
 void *phys_to_hhdm(uint64_t phys);
 uint64_t hhdm_to_phys(void *ptr);
 
+/* Return the configured HHDM size in bytes. */
+uint64_t vmm_hhdm_size(void);
+
+/*
+ * Map a physical MMIO range with uncached, device-memory attributes.
+ * Returns the kernel virtual address of the mapping, or 0 on failure.
+ *
+ * The mapping is intentionally NOT part of the HHDM: the HHDM maps physical
+ * RAM as write-back cacheable memory, which is inappropriate for device
+ * registers. MMIO mappings use PTE_PCD (cache disable) and PTE_NX so that
+ * device register reads/writes are not buffered or speculatively executed.
+ *
+ * The returned virtual address is allocated from a dedicated MMIO region
+ * above the HHDM. Multiple calls may return contiguous or separate virtual
+ * ranges depending on alignment and size.
+ */
+uint64_t vmm_map_mmio(uint64_t phys, uint64_t size);
+
 #define PTE_PRESENT  (1ULL<<0)
 #define PTE_WRITABLE (1ULL<<1)
 #define PTE_USER     (1ULL<<2)
+#define PTE_PCD      (1ULL<<4)  /* Page-level cache disable (uncached, for MMIO) */
 #define PTE_PS       (1ULL<<7)
 #define PTE_NX       (1ULL<<63)
 
@@ -97,6 +121,20 @@ void pit_init(uint32_t hz);
 uint64_t timer_ticks(void);
 uint64_t timer_ms(void);
 void timer_sleep_ms(uint64_t ms);
+
+/* IRQ handler registration (for device drivers) */
+#define IRQ_MAX_HANDLERS 4
+typedef int (*irq_handler_t)(void *ctx);
+
+/* Register a handler for IRQ 0-15. Returns 0 on success, <0 on failure. */
+int irq_register_handler(int irq, irq_handler_t handler, void *ctx, const char *name);
+/* Remove all handlers for an IRQ. */
+void irq_unregister_handler(int irq);
+/* Unmask / mask a PIC IRQ. */
+void irq_enable(int irq);
+void irq_disable(int irq);
+/* Unmask all PIC IRQs. */
+void irq_enable_all(void);
 
 /* drivers */
 void keyboard_init(void);
@@ -115,7 +153,9 @@ int pci_find_by_class(uint8_t classc, uint8_t subclass, uint8_t prog,
 int pci_find_by_vendor(uint16_t vendor,
                        uint8_t *bus, uint8_t *slot, uint8_t *func,
                        uint16_t *device);
+uint32_t pci_read32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset);
 uint64_t pci_read_bar(uint8_t bus, uint8_t slot, uint8_t func, int bar_index);
+void pci_write32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t val);
 
 /* Robust PCI iteration: calls cb for each valid BAR of each matching device.
  * Returns non-zero to stop iteration early. */
@@ -234,18 +274,18 @@ void ata_init(void);
 int ata_available(void);
 uint32_t ata_get_sector_count(void);
 uint64_t ata_get_sector_count64(void);
-int ata_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int ata_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int ata_flush_cache(void);
+int ata_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int ata_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int ata_flush_cache(blk_device_t *dev);
 #endif
 
 #ifdef CONFIG_STORAGE_NVME
 void nvme_init(uint64_t mmio_base);
 int nvme_available(void);
 uint32_t nvme_get_ns_count(void);
-int nvme_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int nvme_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int nvme_flush_cache(void);
+int nvme_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int nvme_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int nvme_flush_cache(blk_device_t *dev);
 void nvme_register_devices(void);
 #endif
 
@@ -253,20 +293,20 @@ void nvme_register_devices(void);
 void virtio_blk_init(uint16_t io_base);
 int virtio_blk_available(void);
 uint64_t virtio_blk_get_capacity(void);
-int virtio_blk_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int virtio_blk_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int virtio_blk_flush_cache(void);
+int virtio_blk_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int virtio_blk_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int virtio_blk_flush(blk_device_t *dev);
 #endif
 
 #ifdef CONFIG_STORAGE_AHCI
-void ahci_init(uint64_t mmio_base);
+void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base);
 int ahci_available(void);
 uint32_t ahci_get_port_count(void);
 uint8_t ahci_port_type(uint32_t port);
 int ahci_detect(uint16_t io_base);
-int ahci_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int ahci_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int ahci_flush_cache(void);
+int ahci_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int ahci_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int ahci_flush_cache(blk_device_t *dev);
 #endif
 
 #ifdef CONFIG_STORAGE_SDMMC
@@ -274,9 +314,9 @@ void sdmmc_init(void);
 int sdmmc_available(void);
 uint32_t sdmmc_get_capacity_sectors(void);
 int sdmmc_detect(void);
-int sdmmc_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int sdmmc_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int sdmmc_flush(void);
+int sdmmc_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int sdmmc_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int sdmmc_flush(blk_device_t *dev);
 #endif
 
 /* fs - CFS */
@@ -351,6 +391,8 @@ void *kmemset(void *dst, int c, size_t n);
 int kmemcmp(const void *a, const void *b, size_t n);
 char *kstrcpy(char *dst, const char *src);
 char *kstrncpy(char *dst, const char *src, size_t n);
+/* Bounded printf: supports %c %s %u %d %x %llu %p. Returns chars written. */
+int ksnprintf(char *buf, size_t size, const char *fmt, ...);
 
 static inline void outb(uint16_t port, uint8_t val) {
     __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));

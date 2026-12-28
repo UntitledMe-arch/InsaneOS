@@ -1073,10 +1073,10 @@ static void cmd_mount(const char *arg) {
     long ni = sys_blkinfo(info, 16);
     uint64_t sectors = 0;
     for (long i = 0; i < ni; i++) {
-        if (streq(info[i].name, dev)) { sectors = info[i].sector_count; break; }
+        if (streq(info[i].name, devpath)) { sectors = info[i].sector_count; break; }
     }
     if (sectors == 0) {
-        err("mount: unknown device "); err(dev); err("\n"); return;
+        err("mount: unknown device "); err(devpath); err("\n"); return;
     }
     if (sectors > 16) sectors = 16; /* limit to 8 KiB for now */
 
@@ -1091,7 +1091,7 @@ static void cmd_mount(const char *arg) {
     scpy(file, mntpath, sizeof(file));
     int l = slen(file);
     if (l > 0 && file[l-1] != '/') { file[l] = '/'; file[l+1] = 0; }
-    scpy(file + l + 1, dev, sizeof(file) - l - 1);
+    scpy(file + l + 1, devpath, sizeof(file) - l - 1);
 
     if (sys3(SYS_WRITEFILE, (long)file, (long)devfile, (long)(total * 512)) < 0) {
         err("mount: cannot write to "); err(mntpath); err("\n");
@@ -1164,7 +1164,7 @@ static void cmd_lsblk(void) {
     out("NAME       TYPE    SECTORS      SIZE\n");
     const char *typenames[] = { "", "ATA", "AHCI", "NVMe", "VirtIO", "SD/MMC" };
     for (long i = 0; i < n; i++) {
-        out("  "); out(list[i].name);
+        out("  /dev/"); out(list[i].name);
         int pad = 10 - slen(list[i].name);
         if (pad < 1) pad = 1;
         for (int k = 0; k < pad; k++) out(" ");

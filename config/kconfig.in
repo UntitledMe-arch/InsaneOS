@@ -35,6 +35,24 @@ config KERNEL_HEAP_SIZE
     help
       Size of the kernel heap used by kmalloc/kfree.
 
+config HHDM_SIZE
+    hex "Higher-half direct map size (bytes)"
+    range 0x100000000 0x80000000000
+    default 0x10000000000
+    help
+      Size of the higher-half direct map (HHDM) region that maps physical
+      RAM to kernel virtual addresses via phys_to_hhdm(). The HHDM maps
+      physical memory as write-back cacheable RAM.
+
+      Must be large enough to cover all physical RAM that kernel code
+      accesses through the HHDM. Default is 64 GiB. Physical memory above
+      this range, and all device MMIO BARs (e.g. NVMe controllers with
+      64-bit BARs above 4 GiB), are mapped separately through
+      vmm_map_mmio() with uncached device-memory attributes.
+
+      Take care not to make this so large that page table construction
+      consumes excessive memory at boot.
+
 config DEFAULT_HOSTNAME
     string "Default system hostname"
     default "insaneos"

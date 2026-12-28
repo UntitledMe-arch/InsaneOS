@@ -60,9 +60,9 @@ static uint8_t ata_drive = ATA_DRV_IBM;
 static blk_device_t ata_blk_dev;
 
 /* Forward declarations */
-int ata_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count);
-int ata_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count);
-int ata_flush_cache(void);
+int ata_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
+int ata_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
+int ata_flush_cache(blk_device_t *dev);
 
 static int ata_wait_ready(uint16_t altstat) {
     for (int i = 0; i < 1000000; i++) {
@@ -177,6 +177,15 @@ void ata_init(void) {
         return;
     }
 
+    /* Block device ops */
+    static const blk_ops_t ata_ops = {
+        .read_sectors  = ata_read_sectors,
+        .write_sectors = ata_write_sectors,
+        .flush         = ata_flush_cache,
+        .get_capacity  = NULL,
+        .get_sector_size = NULL,
+    };
+
     /* Register with block device registry */
     kmemset(&ata_blk_dev, 0, sizeof(ata_blk_dev));
     kstrncpy(ata_blk_dev.name, "sda", sizeof(ata_blk_dev.name));
@@ -184,11 +193,7 @@ void ata_init(void) {
     ata_blk_dev.port = 0;
     ata_blk_dev.sector_size_shift = 9; /* 512 bytes */
     ata_blk_dev.sector_count = ata_lba48 ? ata_sectors48 : (uint64_t)ata_sectors28;
-
-    /* Wrapper functions for block device interface */
-    ata_blk_dev.read_sectors = (int (*)(uint64_t, uint8_t*, uint16_t))ata_read_sectors;
-    ata_blk_dev.write_sectors = (int (*)(uint64_t, const uint8_t*, uint16_t))ata_write_sectors;
-    ata_blk_dev.flush = (int (*)(void))ata_flush_cache;
+    ata_blk_dev.ops = &ata_ops;
 
     blk_register(&ata_blk_dev);
 }
@@ -203,7 +208,8 @@ uint64_t ata_get_sector_count64(void) {
     return ata_lba48 ? ata_sectors48 : (uint64_t)ata_sectors28;
 }
 
-int ata_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count) {
+int ata_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count) {
+    (void)dev;
     if (!ata_present) return -1;
     if (count == 0 || count > 256) return -1;
     if (ata_lba48 && lba > 0x0FFFFFFFULL) {
@@ -235,7 +241,8 @@ int ata_read_sectors(uint64_t lba, uint8_t *buf, uint16_t count) {
     return 0;
 }
 
-int ata_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count) {
+int ata_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count) {
+    (void)dev;
     if (!ata_present) return -1;
     if (count == 0 || count > 256) return -1;
     if (ata_lba48 && lba > 0x0FFFFFFFULL) {
@@ -268,7 +275,8 @@ int ata_write_sectors(uint64_t lba, const uint8_t *buf, uint16_t count) {
     return 0;
 }
 
-int ata_flush_cache(void) {
+int ata_flush_cache(blk_device_t *dev) {
+    (void)dev;
     if (!ata_present) return -1;
     if (ata_wait_ready(ata_altstat) != 0) return -1;
     outb(ATA_FEATURES, 0);

@@ -2,7 +2,6 @@
 ; Bootloader jumps here in 64-bit long mode with identity + higher-half mappings.
 ; RDI = pointer to boot_info_t (physical address)
 ; RSP = bootstrap stack (identity-mapped)
-
 BITS 64
 GLOBAL kernel_entry
 GLOBAL kernel_thread_entry
@@ -28,7 +27,7 @@ kernel_entry:
     ; Pass boot_info pointer as first arg (SysV ABI: RDI)
     mov rdi, r15
     call kmain
-
+; Pretty obvious my friend
 .hang:
     cli
     hlt

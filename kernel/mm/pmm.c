@@ -76,6 +76,30 @@ uint64_t pmm_alloc_page(void) {
     return 0;
 }
 
+/* Allocate `count` physically-contiguous pages. Returns the base physical
+ * address, or 0 if `count` contiguous free pages are not available. */
+uint64_t pmm_alloc_pages_contig(uint64_t count) {
+    if (count == 0) return 0;
+    uint64_t run = 0, start = 0;
+    for (uint64_t i = 0; i <= highest_page && i < PMM_MAX_PAGES; i++) {
+        if (!bm_test(i)) {
+            if (run == 0) start = i;
+            run++;
+            if (run == count) {
+                for (uint64_t j = start; j < start + count; j++) bm_set(j);
+                free_pages_count -= count;
+                uint64_t phys = start * PAGE_SIZE;
+                for (uint64_t j = 0; j < count; j++)
+                    kmemset(phys_to_hhdm(phys + j * PAGE_SIZE), 0, PAGE_SIZE);
+                return phys;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    return 0;
+}
+
 void pmm_free_page(uint64_t phys) {
     uint64_t i = phys / PAGE_SIZE;
     if (phys & (PAGE_SIZE - 1) || i >= PMM_MAX_PAGES) return;
@@ -84,6 +108,13 @@ void pmm_free_page(uint64_t phys) {
         free_pages_count++;
         if (i > highest_page) highest_page = i;
     }
+}
+
+/* Free `count` physically-contiguous pages previously allocated with
+ * pmm_alloc_pages_contig(). */
+void pmm_free_pages_contig(uint64_t phys, uint64_t count) {
+    for (uint64_t i = 0; i < count; i++)
+        pmm_free_page(phys + i * PAGE_SIZE);
 }
 
 uint64_t pmm_free_pages(void) { return free_pages_count; }

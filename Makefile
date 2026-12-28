@@ -23,6 +23,7 @@ MKCFS_HOST_CC := gcc
 CFLAGS_KERNEL := -std=c17 -O2 -g -Wall -Wextra -Wpedantic \
 	-ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone \
 	-mcmodel=kernel -mno-mmx -mno-sse -mno-sse2 \
+	-Wno-unused-function -Wno-unused-variable \
 	-Iinclude -Ikernel -Ikernel/drivers -MMD -MP
 
 LDFLAGS_KERNEL := -nostdlib -static -no-pie -z max-page-size=0x1000
@@ -35,7 +36,7 @@ LDFLAGS_BOOT := -nostdlib -shared -Bsymbolic -znocombreloc \
 	-T bootloader/inboot/efi.lds -e efi_main
 
 CFLAGS_USER := -std=c17 -O2 -g -Wall -Wextra \
-	-ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone \
+	-ffreestanding -fno-stack-protector -Wno-unused -fno-pic -fno-pie -mno-red-zone \
 	-mcmodel=large -Iinclude -MMD -MP
 LDFLAGS_USER := -nostdlib -static -no-pie
 
@@ -177,10 +178,11 @@ CONFIG := .config
 CONFIG_H := include/config/auto.conf.h
 CONF := scripts/menuconfig/src/conf      # pechenkin/conf: non-interactive config tool
 MCONF := scripts/menuconfig/src/mconf   # pechenkin/mconf: interactive ncurses UI
-
+# Ovmf stuff! -CEO
 OVMF_CODE ?= $(shell for p in /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/qemu/OVMF.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 OVMF_VARS ?= $(shell for p in /usr/share/edk2/x64/OVMF_VARS.4m.fd /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd /usr/share/edk2/ovmf/OVMF_VARS.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 
+# Makefiles makefile start
 .PHONY: all clean iso run debug dirs check-tools
 
 all: $(KERNEL_ELF) $(BOOT_EFI) $(CFS_IMG) $(INIT_ELF) $(ISH_ELF)
@@ -210,6 +212,8 @@ check-tools:
 # scripts/menuconfig is a git submodule; it must be initialized with
 #   git submodule update --init
 # before these targets can work.
+# because it does.
+# and thats what it does.
 MENUCONFIG_DIR := scripts/menuconfig
 MENUCONFIG_BUILT := $(MENUCONFIG_DIR)/.built
 

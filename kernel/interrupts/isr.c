@@ -31,6 +31,60 @@ static void pic_eoi(int irq) {
     outb(0x20, 0x20);
 }
 
+/* ---- IRQ handler registration ---- */
+
+typedef struct {
+    irq_handler_t handler;
+    void *ctx;
+    const char *name;
+    bool registered;
+} irq_handler_slot_t;
+
+static irq_handler_slot_t irq_handlers[16][IRQ_MAX_HANDLERS];
+
+int irq_register_handler(int irq, irq_handler_t handler, void *ctx, const char *name) {
+    if (irq < 0 || irq > 15 || !handler) return -1;
+    for (int i = 0; i < IRQ_MAX_HANDLERS; i++) {
+        if (!irq_handlers[irq][i].registered) {
+            irq_handlers[irq][i].handler = handler;
+            irq_handlers[irq][i].ctx = ctx;
+            irq_handlers[irq][i].name = name;
+            irq_handlers[irq][i].registered = true;
+            return 0;
+        }
+    }
+    return -2; /* no free slot */
+}
+
+void irq_unregister_handler(int irq) {
+    if (irq < 0 || irq > 15) return;
+    for (int i = 0; i < IRQ_MAX_HANDLERS; i++)
+        irq_handlers[irq][i].registered = false;
+}
+
+void irq_enable(int irq) {
+    if (irq < 0 || irq > 15) return;
+    uint16_t port = (irq < 8) ? 0x21 : 0xA1;
+    uint8_t bit = 1 << (irq & 7);
+    uint8_t mask = inb(port);
+    mask &= ~bit;
+    outb(port, mask);
+}
+
+void irq_disable(int irq) {
+    if (irq < 0 || irq > 15) return;
+    uint16_t port = (irq < 8) ? 0x21 : 0xA1;
+    uint8_t bit = 1 << (irq & 7);
+    uint8_t mask = inb(port);
+    mask |= bit;
+    outb(port, mask);
+}
+
+void irq_enable_all(void) {
+    outb(0x21, 0x00);
+    outb(0xA1, 0x00);
+}
+
 void pic_init(void) {
     /* remap PIC to 32..47 */
     outb(0x20, 0x11);
@@ -104,7 +158,13 @@ interrupt_frame_t *isr_dispatch(interrupt_frame_t *frame) {
     }
 
     if (vec >= 32 && vec < 48) {
-        pic_eoi((int)vec - 32);
+        int irq = (int)vec - 32;
+        /* Call any registered handler(s) for this IRQ. */
+        for (int i = 0; i < IRQ_MAX_HANDLERS; i++) {
+            if (irq_handlers[irq][i].registered && irq_handlers[irq][i].handler)
+                irq_handlers[irq][i].handler(irq_handlers[irq][i].ctx);
+        }
+        pic_eoi(irq);
         return frame;
     }
 
