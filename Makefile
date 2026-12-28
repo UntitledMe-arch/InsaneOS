@@ -36,12 +36,29 @@ LDFLAGS_BOOT := -nostdlib -shared -Bsymbolic -znocombreloc \
 	-T bootloader/inboot/efi.lds -e efi_main
 
 CFLAGS_USER := -std=c17 -O2 -g -Wall -Wextra \
-	-ffreestanding -fno-stack-protector -Wno-unused -fno-pic -fno-pie -mno-red-zone \
-	-mcmodel=large -Iinclude -MMD -MP
+	-ffreestanding -fno-builtin -fno-stack-protector -Wno-unused -fno-pic -fno-pie \
+	-mno-red-zone -mcmodel=large -Iinclude -MMD -MP
 LDFLAGS_USER := -nostdlib -static -no-pie
 
-# Helper: check if a config option is set to y in .config
-config_set = $(shell grep -q '^CONFIG_$(1)=y$$' .config 2>/dev/null && echo y)
+# Kconfig / .config
+KCONFIG := config/kconfig.in
+CONFIG := .config
+CONFIG_H := include/config/auto.conf.h
+CONFIG_MK := $(BUILD)/config.mk
+CONF := scripts/menuconfig/src/conf      # pechenkin/conf: non-interactive config tool
+MCONF := scripts/menuconfig/src/mconf   # pechenkin/mconf: interactive ncurses UI
+
+# Generated per-option flags for conditional source lists. Skipped only when
+# every requested goal rewrites or removes the configuration; on a clean tree
+# make generates .config/config.mk first and restarts with the real option set.
+ifneq ($(MAKECMDGOALS),)
+ifeq ($(filter-out clean defconfig menuconfig,$(MAKECMDGOALS)),)
+SKIP_CONFIG_MK := 1
+endif
+endif
+ifeq ($(SKIP_CONFIG_MK),)
+-include $(CONFIG_MK)
+endif
 
 # Always-on kernel sources
 KERNEL_SRCS_C := \
@@ -63,9 +80,6 @@ KERNEL_SRCS_C := \
 	kernel/drivers/pci.c \
 	kernel/drivers/acpi.c \
 	kernel/drivers/interrupts_stub.c \
-	kernel/drivers/gpu/bochs.c \
-	kernel/drivers/misc/speaker.c \
-	kernel/drivers/misc/mouse.c \
 	kernel/drivers/net/e1000.c \
 	kernel/drivers/block/blkdev.c \
 	kernel/fs/cfs.c \
@@ -75,73 +89,70 @@ KERNEL_SRCS_C := \
 	kernel/services.c
 
 # Graphics drivers (conditional)
-ifeq ($(call config_set,FB_GOP),y)
-# FB_GOP is handled in framebuffer.c / bootloader, no separate .c
-endif
-ifeq ($(call config_set,FB_BOCHS),y)
+ifeq ($(CONFIG_FB_BOCHS),y)
 KERNEL_SRCS_C += kernel/drivers/gpu/bochs.c
 endif
-ifeq ($(call config_set,FB_VGA_TEXT),y)
+ifeq ($(CONFIG_FB_VGA_TEXT),y)
 KERNEL_SRCS_C += kernel/drivers/gpu/vga_text.c
 endif
 
 # Misc drivers (conditional)
-ifeq ($(call config_set,DRV_SPEAKER),y)
+ifeq ($(CONFIG_DRV_SPEAKER),y)
 KERNEL_SRCS_C += kernel/drivers/misc/speaker.c
 endif
-ifeq ($(call config_set,DRV_MOUSE),y)
+ifeq ($(CONFIG_DRV_MOUSE),y)
 KERNEL_SRCS_C += kernel/drivers/misc/mouse.c
 endif
 
 # Keyboard drivers (conditional)
-ifeq ($(call config_set,DRV_KBD_USB),y)
+ifeq ($(CONFIG_DRV_KBD_USB),y)
 KERNEL_SRCS_C += kernel/drivers/keyboard/usb_kbd.c
 endif
 
 # Network drivers (conditional)
-ifeq ($(call config_set,NET_NE2000),y)
+ifeq ($(CONFIG_NET_NE2000),y)
 KERNEL_SRCS_C += kernel/drivers/net/ne2000.c
 endif
-ifeq ($(call config_set,NET_RTL8139),y)
+ifeq ($(CONFIG_NET_RTL8139),y)
 KERNEL_SRCS_C += kernel/drivers/net/rtl8139.c
 endif
-ifeq ($(call config_set,NET_VIRTIO),y)
+ifeq ($(CONFIG_NET_VIRTIO),y)
 KERNEL_SRCS_C += kernel/drivers/net/virtio_net.c
 endif
-ifeq ($(call config_set,NET_E1000E),y)
+ifeq ($(CONFIG_NET_E1000E),y)
 KERNEL_SRCS_C += kernel/drivers/net/e1000e.c
 endif
-ifeq ($(call config_set,NET_RTL8111),y)
+ifeq ($(CONFIG_NET_RTL8111),y)
 KERNEL_SRCS_C += kernel/drivers/net/rtl8111.c
 endif
 
 # Storage drivers (conditional)
-ifeq ($(call config_set,STORAGE_ATA),y)
+ifeq ($(CONFIG_STORAGE_ATA),y)
 KERNEL_SRCS_C += kernel/drivers/block/ata.c
 endif
-ifeq ($(call config_set,STORAGE_AHCI),y)
+ifeq ($(CONFIG_STORAGE_AHCI),y)
 KERNEL_SRCS_C += kernel/drivers/block/ahci.c
 endif
-ifeq ($(call config_set,STORAGE_NVME),y)
+ifeq ($(CONFIG_STORAGE_NVME),y)
 KERNEL_SRCS_C += kernel/drivers/block/nvme.c
 endif
-ifeq ($(call config_set,STORAGE_VIRTIO_BLK),y)
+ifeq ($(CONFIG_STORAGE_VIRTIO_BLK),y)
 KERNEL_SRCS_C += kernel/drivers/block/virtio_blk.c
 endif
-ifeq ($(call config_set,STORAGE_SDMMC),y)
+ifeq ($(CONFIG_STORAGE_SDMMC),y)
 KERNEL_SRCS_C += kernel/drivers/block/sdmmc.c
 endif
 
 # Audio drivers (conditional)
-ifeq ($(call config_set,AUDIO_AC97),y)
+ifeq ($(CONFIG_AUDIO_AC97),y)
 KERNEL_SRCS_C += kernel/drivers/audio/ac97.c
 endif
-ifeq ($(call config_set,AUDIO_HDA),y)
+ifeq ($(CONFIG_AUDIO_HDA),y)
 KERNEL_SRCS_C += kernel/drivers/audio/hda.c
 endif
 
 # USB drivers (conditional)
-ifeq ($(call config_set,USB_XHCI),y)
+ifeq ($(CONFIG_USB_XHCI),y)
 KERNEL_SRCS_C += kernel/drivers/usb/xhci.c
 endif
 
@@ -149,14 +160,18 @@ KERNEL_SRCS_ASM := \
 	kernel/arch/x86_64/entry.asm \
 	kernel/arch/x86_64/isr.asm
 
-KERNEL_OBJS := $(patsubst %.c,$(BUILD)/%.o,$(KERNEL_SRCS_C)) \
-               $(patsubst %.asm,$(BUILD)/%.o,$(KERNEL_SRCS_ASM))
+KERNEL_C_OBJS := $(patsubst %.c,$(BUILD)/%.o,$(KERNEL_SRCS_C))
+KERNEL_ASM_OBJS := $(patsubst %.asm,$(BUILD)/%.o,$(KERNEL_SRCS_ASM))
+KERNEL_OBJS := $(KERNEL_C_OBJS) $(KERNEL_ASM_OBJS)
 
 BOOT_SRC := bootloader/inboot/inboot.c
 BOOT_ASM := bootloader/inboot/entry.asm
 BOOT_OBJ := $(BUILD)/bootloader/inboot/inboot.o
 BOOT_ASM_OBJ := $(BUILD)/bootloader/inboot/entry.o
 BOOT_EFI := $(BUILD)/BOOTX64.EFI
+
+USR_RT_SRC := userspace/common/rt.c
+USR_RT_OBJ := $(BUILD)/userspace/common/rt.o
 
 INIT_SRC := userspace/init/init.c
 INIT_OBJ := $(BUILD)/userspace/init/init.o
@@ -172,18 +187,11 @@ KERNEL_ELF := $(BUILD)/kernel.elf
 ISO := $(BUILD)/insaneos.iso
 EFI_BOOT_IMG := $(ISO_DIR)/efiboot.img
 
-# Kconfig / .config
-KCONFIG := config/kconfig.in
-CONFIG := .config
-CONFIG_H := include/config/auto.conf.h
-CONF := scripts/menuconfig/src/conf      # pechenkin/conf: non-interactive config tool
-MCONF := scripts/menuconfig/src/mconf   # pechenkin/mconf: interactive ncurses UI
-# Ovmf stuff! -CEO
+# OVMF firmware paths for the QEMU run targets.
 OVMF_CODE ?= $(shell for p in /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/qemu/OVMF.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 OVMF_VARS ?= $(shell for p in /usr/share/edk2/x64/OVMF_VARS.4m.fd /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd /usr/share/edk2/ovmf/OVMF_VARS.fd; do [ -f "$$p" ] && echo "$$p" && break; done)
 
-# Makefiles makefile start
-.PHONY: all clean iso run debug dirs check-tools
+.PHONY: all clean iso run debug dirs check-tools defconfig menuconfig FORCE
 
 all: $(KERNEL_ELF) $(BOOT_EFI) $(CFS_IMG) $(INIT_ELF) $(ISH_ELF)
 	@echo "Built InsaneOS artifacts:"
@@ -197,9 +205,18 @@ dirs:
 		$(BUILD)/bootloader/inboot $(BUILD)/userspace/init $(BUILD)/userspace/ish $(EFI_DIR) \
 		include/config
 
-check-tools:
+TOOLS := $(CC) $(LD) $(OBJCOPY) $(AR) $(NASM) $(MKCFS_HOST_CC)
+TOOLS_STAMP := $(BUILD)/.tools-ok
+FORCE:
+check-tools: $(TOOLS_STAMP)
+
+# The stamp stores a hash of the toolchain command lines. Its mtime only
+# changes when the tools change, so it can be a normal prerequisite of every
+# object: same tools -> no rebuild, changed tools -> full rebuild.
+$(TOOLS_STAMP): FORCE | dirs
+	@mkdir -p $(BUILD)
 	@missing=""; \
-	for t in $(CC) $(LD) $(OBJCOPY) $(NASM) $(MKCFS_HOST_CC); do \
+	for t in $(TOOLS); do \
 		command -v $$t >/dev/null 2>&1 || missing="$$missing $$t"; \
 	done; \
 	if [ -n "$$missing" ]; then \
@@ -207,13 +224,14 @@ check-tools:
 		echo "Install gcc, binutils (ld/objcopy/ar) and nasm." >&2; \
 		exit 1; \
 	fi
+	@new="$$(printf '%s\n' '$(TOOLS)' | cksum | awk '{print $$1 "-" $$2}')"; \
+	old="$$(cat $@ 2>/dev/null || true)"; \
+	if [ "$$new" != "$$old" ]; then printf '%s\n' "$$new" > $@; fi
 
 # Build the pechenkin/menuconfig tools from source (autotools-based).
 # scripts/menuconfig is a git submodule; it must be initialized with
 #   git submodule update --init
 # before these targets can work.
-# because it does.
-# and thats what it does.
 MENUCONFIG_DIR := scripts/menuconfig
 MENUCONFIG_BUILT := $(MENUCONFIG_DIR)/.built
 
@@ -239,6 +257,7 @@ $(MENUCONFIG_BUILT):
 	$(MENUCONFIG_BUILD_RECIPE)
 
 $(CONF) $(MCONF): $(MENUCONFIG_BUILT)
+	@if [ ! -f $@ ]; then rm -f $(MENUCONFIG_BUILT); $(MAKE) $(MENUCONFIG_BUILT); fi
 	@test -f $@
 
 # Generate a default .config and include/config/auto.conf.h from config/kconfig.in.
@@ -247,12 +266,14 @@ defconfig: $(CONF) scripts/gen_config_header.sh | dirs
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
 
 # Interactive menu-driven configurator (requires libncurses).
-menuconfig: $(MCONF) | dirs check-tools
+menuconfig: $(MCONF) $(TOOLS_STAMP) | dirs
 	@$(MCONF) $(KCONFIG)
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
 
-# .config is required to build; generate a default one if missing.
-$(CONFIG): $(CONF) scripts/gen_config_header.sh | dirs
+# .config is required to build; generate a default one only if missing.
+# The menuconfig submodule is built lazily in that case.
+$(CONFIG): | dirs
+	@test -x "$(CONF)" || $(MAKE) $(CONF)
 	@$(CONF) --alldefconfig $(KCONFIG)
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
 
@@ -261,16 +282,21 @@ $(CONFIG): $(CONF) scripts/gen_config_header.sh | dirs
 $(CONFIG_H): $(CONFIG) scripts/gen_config_header.sh | dirs
 	@scripts/gen_config_header.sh $(CONFIG) $(CONFIG_H)
 
+# Extract CONFIG_*=y lines into make variables used by conditional sources.
+$(CONFIG_MK): $(CONFIG) $(CONFIG_H) | dirs
+	@mkdir -p $(BUILD)
+	@awk -F= '/^CONFIG_[A-Za-z0-9_]+=y$$/ { print $$1 " := y" }' $(CONFIG) > $@
+
 # Host tool
-$(MKCFS): filesystem/cfs/mkcfs.c include/cfs.h | dirs
+$(MKCFS): filesystem/cfs/mkcfs.c include/cfs.h $(TOOLS_STAMP) | dirs
 	$(MKCFS_HOST_CC) -std=c11 -O2 -Wall -Wextra -Iinclude -o $@ filesystem/cfs/mkcfs.c
 
 # Kernel
-$(BUILD)/%.o: %.c $(CONFIG_H) | dirs check-tools
+$(BUILD)/%.o: %.c $(CONFIG_H) $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_KERNEL) -c $< -o $@
 
-$(BUILD)/%.o: %.asm | dirs check-tools
+$(BUILD)/%.o: %.asm $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 $< -o $@
 
@@ -278,11 +304,11 @@ $(KERNEL_ELF): $(KERNEL_OBJS) config/kernel.ld | dirs
 	$(LD) $(LDFLAGS_KERNEL) -T config/kernel.ld -o $@ $(KERNEL_OBJS)
 
 # Bootloader (UEFI PE/COFF)
-$(BOOT_OBJ): $(BOOT_SRC) bootloader/inboot/efi.h include/boot_info.h | dirs check-tools
+$(BOOT_OBJ): $(BOOT_SRC) bootloader/inboot/efi.h include/boot_info.h $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_BOOT) -c $< -o $@
 
-$(BOOT_ASM_OBJ): $(BOOT_ASM) | dirs check-tools
+$(BOOT_ASM_OBJ): $(BOOT_ASM) $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 $< -o $@
 
@@ -295,19 +321,23 @@ $(BOOT_EFI): $(BUILD)/bootloader/inboot/BOOTX64.so | dirs
 		-j .text -j .rodata -j .data -j .reloc $< $@
 
 # Userspace
-$(INIT_OBJ): $(INIT_SRC) | dirs check-tools
+$(USR_RT_OBJ): $(USR_RT_SRC) $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_USER) -c $< -o $@
 
-$(INIT_ELF): $(INIT_OBJ) config/user.ld | dirs
-	$(LD) $(LDFLAGS_USER) -T config/user.ld -o $@ $<
-
-$(ISH_OBJ): $(ISH_SRC) | dirs check-tools
+$(INIT_OBJ): $(INIT_SRC) $(TOOLS_STAMP) | dirs
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_USER) -c $< -o $@
 
-$(ISH_ELF): $(ISH_OBJ) config/user.ld | dirs
-	$(LD) $(LDFLAGS_USER) -T config/user.ld -o $@ $<
+$(INIT_ELF): $(INIT_OBJ) $(USR_RT_OBJ) config/user.ld | dirs
+	$(LD) $(LDFLAGS_USER) -T config/user.ld -o $@ $(INIT_OBJ) $(USR_RT_OBJ)
+
+$(ISH_OBJ): $(ISH_SRC) $(TOOLS_STAMP) | dirs
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_USER) -c $< -o $@
+
+$(ISH_ELF): $(ISH_OBJ) $(USR_RT_OBJ) config/user.ld | dirs
+	$(LD) $(LDFLAGS_USER) -T config/user.ld -o $@ $(ISH_OBJ) $(USR_RT_OBJ)
 
 # CFS image (includes init/sh binaries)
 $(CFS_IMG): $(MKCFS) $(INIT_ELF) $(ISH_ELF) ramfs_template/etc/services/main.iserv | dirs
@@ -323,6 +353,7 @@ $(CFS_IMG): $(MKCFS) $(INIT_ELF) $(ISH_ELF) ramfs_template/etc/services/main.ise
 $(EFI_BOOT_IMG): $(BOOT_EFI) $(KERNEL_ELF) $(CFS_IMG) | dirs
 	@command -v mformat >/dev/null 2>&1 && command -v mcopy >/dev/null 2>&1 || \
 		{ echo "Missing mtools (mformat/mcopy, required for make iso)"; exit 1; }
+	@mkdir -p $(ISO_DIR)
 	@rm -f $@
 	@dd if=/dev/zero of=$@ bs=1K count=2880 2>/dev/null
 	@mformat -i $@ -f 2880 ::
@@ -334,6 +365,7 @@ $(EFI_BOOT_IMG): $(BOOT_EFI) $(KERNEL_ELF) $(CFS_IMG) | dirs
 
 # ISO
 $(ISO): $(EFI_BOOT_IMG) | dirs
+	@mkdir -p $(ISO_DIR)
 	@echo "InsaneOS 0.1 x86_64" > $(ISO_DIR)/README.TXT
 	@command -v xorriso >/dev/null 2>&1 || { echo "Missing xorriso (required for make iso)"; exit 1; }
 	xorriso -as mkisofs \
@@ -387,5 +419,5 @@ debug: $(ISO)
 clean:
 	rm -rf $(BUILD)
 
-DEPS := $(shell find $(BUILD) -name '*.d' 2>/dev/null)
+DEPS := $(KERNEL_C_OBJS:.o=.d) $(BOOT_OBJ:.o=.d) $(USR_RT_OBJ:.o=.d) $(INIT_OBJ:.o=.d) $(ISH_OBJ:.o=.d)
 -include $(DEPS)

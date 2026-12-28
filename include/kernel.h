@@ -40,6 +40,7 @@ void kpanic_frame(const char *subsystem, uint64_t rip, uint64_t cr2, const char 
 void serial_init(void);
 void serial_putc(char c);
 int serial_getchar_nonblock(void); /* -1 if none */
+int serial_has_input(void);
 int serial_tx_ready(void);
 
 /* console/framebuffer */
@@ -55,6 +56,7 @@ bool keyboard_irq_enabled(void);
 /* arch */
 void gdt_init(void);
 void idt_init(void);
+void idt_set_gate(int n, uint64_t handler, uint8_t type_attr, uint8_t ist);
 void interrupts_enable(void);
 void interrupts_disable(void);
 void cpu_detect(void);
@@ -73,12 +75,13 @@ uint64_t pmm_total_pages(void);
 extern uint64_t g_hhdm;
 
 void vmm_init(boot_info_t *bi);
-void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+int vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 int vmm_map_page_in(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t flags);
+int vmm_check_user_range(uint64_t pml4_phys, uint64_t addr, uint64_t len, int write);
 void vmm_unmap_page(uint64_t virt);
 uint64_t vmm_virt_to_phys(uint64_t virt);
 uint64_t vmm_kernel_cr3(void);
-void vmm_set_alloc_hook(void (*hook)(uint64_t phys, void *ctx), void *ctx);
+void vmm_set_alloc_hook(int (*hook)(uint64_t phys, void *ctx), void *ctx);
 uint64_t vmm_create_user_pml4(void);
 void vmm_destroy_user_pml4(uint64_t pml4_phys);
 void *phys_to_hhdm(uint64_t phys);
@@ -139,6 +142,7 @@ void irq_enable_all(void);
 /* drivers */
 void keyboard_init(void);
 int keyboard_getchar_nonblock(void); /* -1 if none */
+int keyboard_has_input(void);
 int keyboard_getchar(void);          /* blocking */
 
 void pci_init(void);
@@ -330,12 +334,22 @@ int cfs_create_file(const char *path);
 int cfs_mkdir(const char *path);
 int cfs_unlink(const char *path);
 int cfs_rename(const char *old_path, const char *new_path);
-typedef void (*cfs_list_cb)(const char *name, int is_dir, uint32_t size, void *ctx);
+typedef void (*cfs_list_cb)(const char *name, int is_dir, uint32_t size,
+                            uint16_t perms, void *ctx);
 int cfs_list_dir(const char *path, cfs_list_cb cb, void *ctx);
 int cfs_exists(const char *path);
 int cfs_is_dir(const char *path);
 uint32_t cfs_file_size(const char *path);
+uint16_t cfs_perms(const char *path);
+int cfs_access(const char *path, int mode);
+int cfs_access_parent(const char *path, int mode);
 int cfs_verify_integrity(void);
+
+/* process capabilities */
+#define CAP_SYS_ADMIN (1u << 0)
+#define CAP_SYS_BOOT  (1u << 1)
+#define CAP_SYS_RAWIO (1u << 2)
+#define CAP_ALL       (CAP_SYS_ADMIN | CAP_SYS_BOOT | CAP_SYS_RAWIO)
 
 /* process */
 typedef int (*kthread_fn)(void *arg);
@@ -345,11 +359,30 @@ void scheduler_start(void);
 void yield(void);
 void proc_exit(int code);
 int proc_spawn_kernel(const char *name, kthread_fn fn, void *arg);
-int proc_spawn_user_elf(const char *name, const uint8_t *elf, size_t size);
+int proc_spawn_user_elf(const char *name, const uint8_t *elf, size_t size,
+                        uint32_t uid, uint32_t caps);
 int proc_getpid(void);
 int proc_list(sys_procinfo_t *out, int max);
 int proc_waitpid(int pid, int *status);
+int proc_has_child(int pid);
+int proc_has_cap(uint32_t cap);
+uint32_t proc_getuid(void);
+uint32_t proc_getcaps(void);
+int proc_setuid(uint32_t uid);
+int proc_setcaps(uint32_t caps);
+
+/* Blocking reasons for PROC_BLOCKED; the scheduler wakes each on its event. */
+#define PROC_BLOCK_NONE   0
+#define PROC_BLOCK_SLEEP  1
+#define PROC_BLOCK_INPUT  2
+#define PROC_BLOCK_WAIT   3
+void proc_block(int reason, uint64_t deadline, int wait_pid);
+
+uint64_t scheduler_tick(void *frame);
+uint64_t scheduler_switch(void *frame);
 uint64_t proc_handle_user_fault(uint64_t frame, uint64_t vector);
+extern void isr_restore_frame(uint64_t rsp);
+extern void *isr_stub_table[];
 
 /* userspace ELF64 loader */
 #define USER_ELF_BASE  0x0000008000000000ULL

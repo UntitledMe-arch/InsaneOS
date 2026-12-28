@@ -26,6 +26,10 @@ static void serial_raw_putc(char c) {
 
 void serial_putc(char c) { serial_raw_putc(c); }
 
+int serial_has_input(void) {
+    return (inb(COM1 + 5) & 0x01) != 0;
+}
+
 int serial_getchar_nonblock(void) {
     if (!(inb(COM1 + 5) & 0x01)) return -1;
     return (unsigned char)inb(COM1);

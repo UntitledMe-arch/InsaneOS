@@ -64,6 +64,9 @@ ISR_NOERR i
 ; Syscall
 ISR_NOERR 128
 
+; Kernel yield
+ISR_NOERR 129
+
 isr_common:
     push r15
     push r14
@@ -103,6 +106,29 @@ isr_common:
     add rsp, 16         ; drop vector + error_code
     iretq
 
+; Enter a saved interrupt frame directly (no return).
+; rdi = pointer to the saved frame (same layout as isr_common expects).
+GLOBAL isr_restore_frame
+isr_restore_frame:
+    mov rsp, rdi
+    pop rax
+    pop rbx
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    pop rbp
+    pop r8
+    pop r9
+    pop r10
+    pop r11
+    pop r12
+    pop r13
+    pop r14
+    pop r15
+    add rsp, 16
+    iretq
+
 SECTION .data
 align 8
 isr_stub_table:
@@ -115,6 +141,7 @@ isr_stub_table:
     dq 0
 %endrep
     dq isr_stub_128          ; 128
-%rep 127
+    dq isr_stub_129          ; 129 (kernel yield)
+%rep 126
     dq 0
 %endrep

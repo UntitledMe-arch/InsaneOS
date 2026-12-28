@@ -8,18 +8,21 @@ static uint64_t g_mmio_next = 0; /* next free virtual address for MMIO mappings 
 
 /* Optional hook used while building a user address space so the process can
  * track every physical page (including page tables) it owns. */
-static void (*alloc_hook)(uint64_t phys, void *ctx) = NULL;
+static int (*alloc_hook)(uint64_t phys, void *ctx) = NULL;
 static void *alloc_hook_ctx = NULL;
 
-void vmm_set_alloc_hook(void (*hook)(uint64_t phys, void *ctx), void *ctx) {
+void vmm_set_alloc_hook(int (*hook)(uint64_t phys, void *ctx), void *ctx) {
     alloc_hook = hook;
     alloc_hook_ctx = ctx;
 }
 
 static uint64_t alloc_table_page(void) {
     uint64_t phys = pmm_alloc_page();
-    if (!phys) kpanic("vmm", "Out of physical memory allocating page table");
-    if (alloc_hook) alloc_hook(phys, alloc_hook_ctx);
+    if (!phys) return 0;
+    if (alloc_hook && alloc_hook(phys, alloc_hook_ctx) != 0) {
+        pmm_free_page(phys);
+        return 0;
+    }
     return phys;
 }
 
@@ -79,14 +82,17 @@ uint64_t vmm_map_mmio(uint64_t phys, uint64_t size) {
 uint64_t vmm_kernel_cr3(void) { return kernel_pml4_phys; }
 
 static uint64_t *get_or_create(uint64_t *table, uint16_t index, uint64_t flags) {
+    if (!table) return NULL;
     uint64_t entry = table[index];
     if (entry & PTE_PRESENT) {
         if (entry & PTE_PS) {
             /* Split an existing 2 MiB large page into 512 x 4 KiB entries
-             * so we can map sub-ranges at 4 KiB granularity (e.g. MMIO). */
+             * so we can map sub-ranges at 4 KiB granularity (e.g. MMIO).
+             * Preserve the large page's cache/global/NX attributes. */
             uint64_t base = entry & 0x000FFFFFFFE00000ULL;
-            uint64_t large_flags = (entry & 0xFFFULL) & ~PTE_PS;
+            uint64_t large_flags = (entry & (0xFFFULL | PTE_NX)) & ~PTE_PS;
             uint64_t pt_phys = alloc_table_page();
+            if (!pt_phys) return NULL;
             uint64_t *pt = (uint64_t*)phys_to_hhdm(pt_phys);
             for (int i = 0; i < 512; i++) {
                 pt[i] = (base + ((uint64_t)i << 12)) | large_flags | PTE_PRESENT;
@@ -97,6 +103,7 @@ static uint64_t *get_or_create(uint64_t *table, uint16_t index, uint64_t flags) 
         return (uint64_t*)phys_to_hhdm(entry & 0x000FFFFFFFFFF000ULL);
     }
     uint64_t new_phys = alloc_table_page();
+    if (!new_phys) return NULL;
     table[index] = new_phys | flags | PTE_PRESENT;
     return (uint64_t*)phys_to_hhdm(new_phys);
 }
@@ -111,8 +118,11 @@ static int map_in(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t fla
 
     uint64_t mid = PTE_WRITABLE | (flags & PTE_USER);
     uint64_t *pdp = get_or_create(pml4, pml4i, mid);
+    if (!pdp) return -1;
     uint64_t *pd  = get_or_create(pdp, pdpi, mid);
+    if (!pd) return -1;
     uint64_t *pt  = get_or_create(pd, pdi, mid);
+    if (!pt) return -1;
     pt[pti] = (phys & 0x000FFFFFFFFFF000ULL) | flags | PTE_PRESENT;
     invlpg(virt);
     return 0;
@@ -122,8 +132,50 @@ int vmm_map_page_in(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t f
     return map_in(pml4_phys, virt, phys, flags);
 }
 
-void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
-    map_in(kernel_pml4_phys, virt, phys, flags);
+int vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
+    return map_in(kernel_pml4_phys, virt, phys, flags);
+}
+
+/* Verify that [addr, addr+len) is mapped user-accessible memory in pml4_phys
+ * (and writable as well when write is non-zero). */
+int vmm_check_user_range(uint64_t pml4_phys, uint64_t addr, uint64_t len, int write) {
+    if (len == 0) return 1;
+    if (!pml4_phys || !kernel_pml4) return 0;
+    if (addr < USER_ELF_BASE || addr >= USER_STACK_TOP) return 0;
+    if (len > USER_STACK_TOP - addr) return 0;
+
+    const uint64_t entry_flags = PTE_PRESENT | PTE_USER |
+                                 (write ? PTE_WRITABLE : 0);
+    uint64_t last = ALIGN_DOWN(addr + len - 1, PAGE_SIZE);
+    uint64_t *pml4 = (uint64_t*)phys_to_hhdm(pml4_phys);
+
+    for (uint64_t page = ALIGN_DOWN(addr, PAGE_SIZE); ; page += PAGE_SIZE) {
+        uint64_t pml4e = pml4[(page >> 39) & 0x1FF];
+        if ((pml4e & entry_flags) != entry_flags) return 0;
+
+        uint64_t *pdp = (uint64_t*)phys_to_hhdm(pml4e & 0x000FFFFFFFFFF000ULL);
+        uint64_t pdpe = pdp[(page >> 30) & 0x1FF];
+        if ((pdpe & entry_flags) != entry_flags) return 0;
+        if (pdpe & PTE_PS) {
+            if (page == last) break;
+            continue;
+        }
+
+        uint64_t *pd = (uint64_t*)phys_to_hhdm(pdpe & 0x000FFFFFFFFFF000ULL);
+        uint64_t pde = pd[(page >> 21) & 0x1FF];
+        if ((pde & entry_flags) != entry_flags) return 0;
+        if (pde & PTE_PS) {
+            if (page == last) break;
+            continue;
+        }
+
+        uint64_t *pt = (uint64_t*)phys_to_hhdm(pde & 0x000FFFFFFFFFF000ULL);
+        uint64_t pte = pt[(page >> 12) & 0x1FF];
+        if ((pte & entry_flags) != entry_flags) return 0;
+
+        if (page == last) break;
+    }
+    return 1;
 }
 
 void vmm_unmap_page(uint64_t virt) {
@@ -169,7 +221,9 @@ static void map_2mib_range(uint64_t virt_base, uint64_t size, uint64_t flags) {
         uint16_t pdpi  = (virt >> 30) & 0x1FF;
         uint16_t pdi   = (virt >> 21) & 0x1FF;
         uint64_t *pdp = get_or_create(kernel_pml4, pml4i, PTE_WRITABLE);
+        if (!pdp) kpanic("vmm", "Out of memory building HHDM page tables");
         uint64_t *pd  = get_or_create(pdp, pdpi, PTE_WRITABLE);
+        if (!pd) kpanic("vmm", "Out of memory building HHDM page tables");
         pd[pdi] = phys | flags | PTE_PRESENT | PTE_WRITABLE | PTE_PS;
     }
 }
@@ -226,10 +280,14 @@ void vmm_init(boot_info_t *bi) {
 }
 
 uint64_t vmm_create_user_pml4(void) {
+    if (!kernel_pml4) return 0;
     uint64_t phys = pmm_alloc_page();
     if (!phys) return 0;
     uint64_t *pml4 = (uint64_t*)phys_to_hhdm(phys);
-    kmemcpy(pml4, kernel_pml4, PAGE_SIZE);
+    kmemset(pml4, 0, PAGE_SIZE);
+    /* Share only the kernel higher-half mappings (PML4 entries 256..511);
+     * the lower half belongs exclusively to the user address space. */
+    kmemcpy(&pml4[256], &kernel_pml4[256], 256 * sizeof(uint64_t));
     return phys;
 }
 

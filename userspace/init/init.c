@@ -127,7 +127,7 @@ void _start(void) {
     long pid = sys0(SYS_GETPID);
     if (pid != 1) {
         errout("[Init] Error: init is not running as PID 1\n");
-        sys0(SYS_EXIT);
+        sys1(SYS_EXIT, 1);
     }
     out("[Init] PID verified.\n");
 
@@ -153,7 +153,7 @@ void _start(void) {
     out("[Init] Checking for errors...\n");
     if (sys0(SYS_FSCHECK) != 0) {
         errout("[Init] Error: CFS integrity check failed\n");
-        sys0(SYS_EXIT);
+        sys1(SYS_EXIT, 1);
     }
 
     out("[Init] Loading /etc/services/main.iserv...\n");
@@ -161,7 +161,7 @@ void _start(void) {
     long n = sys3(SYS_READFILE, (long)"/etc/services/main.iserv", (long)config, sizeof(config) - 1);
     if (n <= 0) {
         errout("[Init] Error: cannot read /etc/services/main.iserv\n");
-        sys0(SYS_EXIT);
+        sys1(SYS_EXIT, 1);
     }
     config[n] = 0;
 
@@ -169,23 +169,23 @@ void _start(void) {
     start_services(config);
 
     out("[Init] Starting /sh...\n");
-    long shell_pid = sys2(SYS_SPAWN, (long)"/sh", 0);
+    long shell_pid = sys2(SYS_SPAWN, (long)"/sh", SPAWN_INHERIT_CREDS);
     if (shell_pid < 0) {
         errout("[Init] Error: failed to start /sh\n");
-        sys0(SYS_EXIT);
+        sys1(SYS_EXIT, 1);
     }
     if (shell_pid != 2) {
         errout("[Init] Error: shell started as unexpected PID\n");
-        sys0(SYS_EXIT);
+        sys1(SYS_EXIT, 1);
     }
     out("[Init] Shell started as PID 2.\n");
     /* Gate the shell's first prompt so it always renders after the last
      * init message instead of racing it. */
     sys3(SYS_CREATE, (long)"/ram/tmp/.init_done", 0, 0);
 
-    /* Monitor children and reap them as they exit. */
+    /* Block in waitpid and reap children as they exit. */
     for (;;) {
-        sys3(SYS_WAITPID, -1, 0, 0);
-        sys0(SYS_YIELD);
+        int status = 0;
+        sys3(SYS_WAITPID, -1, (long)&status, 0);
     }
 }

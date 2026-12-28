@@ -13,8 +13,8 @@ config KERNEL_DEBUG
 
 config MAX_PROCS
     int "Maximum number of concurrent processes"
-    range 4 64
-    default 16
+    range 4 256
+    default 64
     help
       Upper bound on the process table size (PID 0..MAX_PROCS-1).
       Each entry reserves a kernel stack, so raising this consumes

@@ -18,6 +18,7 @@ static const char *exc_names[32] = {
 };
 
 extern uint64_t scheduler_tick(void *frame);
+extern uint64_t scheduler_switch(void *frame);
 extern void keyboard_irq_handler(void);
 extern uint64_t syscall_dispatch(void *frame);
 
@@ -171,6 +172,9 @@ interrupt_frame_t *isr_dispatch(interrupt_frame_t *frame) {
     if (vec == 0x80) {
         uint64_t new_rsp = syscall_dispatch(frame);
         return (interrupt_frame_t*)(new_rsp ? new_rsp : (uint64_t)(uintptr_t)frame);
+    }
+    if (vec == 0x81) {
+        return (interrupt_frame_t*)scheduler_switch(frame);
     }
 
     return frame;

@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 #define CFS_MAGIC 0x31465343u /* "CFS1" */
-#define CFS_VERSION 1
-#define CFS_MAX_NAME 56
+#define CFS_VERSION 2
+#define CFS_MAX_NAME 256 /* full normalized path */
 #define CFS_MAX_FILES 128
 #define CFS_MAX_PATH 256
 

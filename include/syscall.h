@@ -40,6 +40,14 @@
 #define SYS_BLKINFO     29
 #define SYS_BLKREAD     30
 #define SYS_BLKWRITE    31
+#define SYS_SETUID      32
+#define SYS_CAPSET      33
+#define SYS_GETUID      34
+#define SYS_GETCAPS     35
+
+/* SYS_SPAWN flags (second argument). Without SPAWN_INHERIT_CREDS the child
+ * runs unprivileged (no capabilities, nobody uid when the parent is root). */
+#define SPAWN_INHERIT_CREDS 1
 
 /* fd values for SYS_WRITE / SYS_READ */
 #define STDIN_FD  0
@@ -52,8 +60,12 @@
 #define CFS_T_FILE 1
 #define CFS_T_DIR  2
 
+/* Maximum single path component / full normalized path length. */
+#define SYS_NAME_MAX 256
+#define SYS_PATH_MAX 256
+
 typedef struct {
-    char name[56];
+    char name[SYS_NAME_MAX];
     uint32_t size;
     uint8_t type;
     uint16_t perms; /* 9 permission bits: 0644, 0755, ... */

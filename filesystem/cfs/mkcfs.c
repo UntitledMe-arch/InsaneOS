@@ -68,10 +68,15 @@ static void walk(const char *root, const char *rel) {
     struct dirent *de;
     while ((de = readdir(d))) {
         if (strcmp(de->d_name,".")==0 || strcmp(de->d_name,"..")==0) continue;
-        char child_rel[512];
+        char child_rel[CFS_MAX_NAME];
         char child_src[1024];
-        if (rel[0]) snprintf(child_rel,sizeof(child_rel),"%s/%s", rel, de->d_name);
-        else snprintf(child_rel,sizeof(child_rel),"%s", de->d_name);
+        int rel_len;
+        if (rel[0]) rel_len = snprintf(child_rel,sizeof(child_rel),"%s/%s", rel, de->d_name);
+        else rel_len = snprintf(child_rel,sizeof(child_rel),"%s", de->d_name);
+        if (rel_len < 0 || rel_len >= (int)sizeof(child_rel)) {
+            fprintf(stderr, "mkcfs: path too long under %s\n", rel[0] ? rel : root);
+            exit(1);
+        }
         snprintf(child_src,sizeof(child_src),"%s/%s", root, child_rel);
 
         struct stat st;

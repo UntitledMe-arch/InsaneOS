@@ -37,6 +37,8 @@ typedef struct {
 #define EM_X86_64    62
 #define EV_CURRENT   1
 #define PT_LOAD      1
+#define PF_W         2
 #define PF_X         1
+#define PF_R         4
 
 #endif

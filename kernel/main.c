@@ -151,7 +151,6 @@ static void stage1(const boot_info_t *bi) {
 
     /* The heap needs both the physical allocator and higher-half paging. */
     heap_init();
-/* Oh no... */
 #ifdef CONFIG_DRV_SPEAKER
     speaker_init();
 #endif
@@ -262,7 +261,7 @@ static void stage2(const boot_info_t *bi) {
     if (!init_elf) kpanic("init", "Out of memory loading /init");
     if (cfs_read_file("/init", init_elf, init_size) != (int)init_size)
         kpanic("init", "Failed to read /init from CFS");
-    int pid = proc_spawn_user_elf("init", init_elf, init_size);
+    int pid = proc_spawn_user_elf("init", init_elf, init_size, 0, CAP_ALL);
     kfree(init_elf);
     if (pid != 1) kpanic("init", "init spawned with PID %d (expected 1)", pid);
 

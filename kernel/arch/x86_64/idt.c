@@ -18,9 +18,7 @@ typedef struct {
 static idt_entry_t idt[256];
 static idt_ptr_t idt_ptr;
 
-extern void *isr_stub_table[];
-
-static void idt_set_gate(int n, uint64_t handler, uint8_t type_attr, uint8_t ist) {
+void idt_set_gate(int n, uint64_t handler, uint8_t type_attr, uint8_t ist) {
     idt[n].offset_low = handler & 0xFFFF;
     idt[n].selector = 0x08;
     idt[n].ist = ist;
@@ -43,11 +41,6 @@ void idt_init(void) {
             idt_set_gate(i, h, 0x8E, ist); /* present, ring0, interrupt gate */
         }
     }
-    /* syscall int 0x80 (DPL=3) */
-    if (isr_stub_table[0x80]) {
-        idt_set_gate(0x80, (uint64_t)(uintptr_t)isr_stub_table[0x80], 0xEE, 0);
-    }
-
     idt_ptr.limit = sizeof(idt) - 1;
     idt_ptr.base = (uint64_t)(uintptr_t)&idt;
     idt_load();

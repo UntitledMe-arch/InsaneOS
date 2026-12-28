@@ -8,6 +8,7 @@ GLOBAL kernel_thread_entry
 GLOBAL enter_usermode
 EXTERN kmain
 EXTERN proc_exit
+EXTERN yield
 
 SECTION .text.entry
 kernel_entry:
@@ -27,7 +28,6 @@ kernel_entry:
     ; Pass boot_info pointer as first arg (SysV ABI: RDI)
     mov rdi, r15
     call kmain
-; Pretty obvious my friend
 .hang:
     cli
     hlt
@@ -40,7 +40,9 @@ kernel_thread_entry:
     call rax
     mov rdi, rax
     call proc_exit
+    call yield
 .thread_hang:
+    cli
     hlt
     jmp .thread_hang
 

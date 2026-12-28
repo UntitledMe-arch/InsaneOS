@@ -7,7 +7,7 @@
 #include "syscall.h"
 
 #define MAX_HISTORY 16
-#define LINE_MAX 256
+#define LINE_MAX 512
 #define MAX_STAGES 4 /* commands per pipeline */
 
 static inline long sys3(long n, long a1, long a2, long a3) {
@@ -33,24 +33,6 @@ static inline long sys2(long n, long a1, long a2) { return sys3(n, a1, a2, 0); }
 /* SYS_BLKINFO: fill buffer with sys_blkinfo_t entries, return count. */
 static long sys_blkinfo(sys_blkinfo_t *buf, int max) {
     return sys2(SYS_BLKINFO, (long)buf, (long)(max * sizeof(sys_blkinfo_t)));
-}
-
-static long sys_blkread(const char *dev, uint64_t lba, void *buf, uint16_t count, uint64_t sector) {
-    register long r10 __asm__("r10") = sector;
-    long ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret)
-                      : "a"(30), "D"(dev), "S"(buf), "d"(count), "r"(r10)
-                      : "rcx", "r11", "memory");
-    return ret;
-}
-
-static long sys_blkwrite(const char *dev, uint64_t lba, const void *buf, uint16_t count, uint64_t sector) {
-    register long r10 __asm__("r10") = sector;
-    long ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret)
-                      : "a"(31), "D"(dev), "S"(buf), "d"(count), "r"(r10)
-                      : "rcx", "r11", "memory");
-    return ret;
 }
 
 /*
@@ -158,7 +140,7 @@ static const char *next_tok(const char **pp, char *dst, int cap) {
     return dst;
 }
 
-static char cwd[128] = "/ram";
+static char cwd[SYS_PATH_MAX] = "/ram";
 static char history[MAX_HISTORY][LINE_MAX];
 static int history_count = 0, history_next = 0, hist_cursor = 0;
 /* Per-depth directory listing space shared by tree/find/rm -r recursion. */
@@ -176,39 +158,73 @@ static void save_history(const char *line) {
     hist_cursor = 0;
 }
 
-/* Resolve a path relative to CFS root (/ram) and normalise . / .. */
-static void resolve(const char *in, char *out, int cap) {
-    char raw[LINE_MAX];
-    if (!in || !in[0]) { scpy(out, cwd, cap); return; }
-    if (starts(in, "/ram")) scpy(raw, in, sizeof(raw));
-    else if (in[0] == '/') { scpy(raw, "/ram", sizeof(raw)); int n = slen(raw); raw[n++] = '/'; raw[n] = 0; scpy(raw + n, in + 1, sizeof(raw) - n); }
-    else { scpy(raw, cwd, sizeof(raw)); int n = slen(raw); if (raw[n-1] != '/') { raw[n++] = '/'; raw[n] = 0; } scpy(raw + n, in, sizeof(raw) - n); }
+/* Resolve a path relative to CFS root (/ram) and normalise ., .. and
+ * repeated/trailing slashes. ".." never climbs above the mount root. */
+static int resolve(const char *in, char *out, int cap) {
+    if (!out || cap <= 0) return -1;
+    char work[LINE_MAX + SYS_PATH_MAX + 8];
+    if (!in || !in[0]) {
+        if (slen(cwd) >= cap) return -1;
+        scpy(out, cwd, cap);
+        return 0;
+    }
+    int inlen = slen(in);
+    if (in[0] == '/') {
+        if (inlen >= (int)sizeof(work)) return -1;
+        for (int i = 0; i <= inlen; i++) work[i] = in[i];
+    } else {
+        int cl = slen(cwd);
+        if (cl + 1 + inlen >= (int)sizeof(work)) return -1;
+        for (int i = 0; i < cl; i++) work[i] = cwd[i];
+        work[cl] = '/';
+        for (int i = 0; i <= inlen; i++) work[cl + 1 + i] = in[i];
+    }
 
-    char *parts[32]; int nparts = 0;
-    char *p = raw + 4; /* skip "/ram" */
-    while (*p && nparts < 32) {
+    char norm[SYS_PATH_MAX];
+    int n = 0;
+    norm[n++] = '/';
+    norm[n++] = 'r';
+    norm[n++] = 'a';
+    norm[n++] = 'm';
+    norm[n] = 0;
+    const int base = 4;
+
+    const char *p = work;
+    while (*p == '/') p++;
+    if (p[0] == 'r' && p[1] == 'a' && p[2] == 'm' &&
+        (p[3] == '\0' || p[3] == '/'))
+        p += 3;
+
+    while (*p) {
         while (*p == '/') p++;
         if (!*p) break;
-        char *start = p;
+        const char *start = p;
         while (*p && *p != '/') p++;
         int len = (int)(p - start);
         if (len == 1 && start[0] == '.') continue;
         if (len == 2 && start[0] == '.' && start[1] == '.') {
-            if (nparts > 0) nparts--;
+            if (n > base) {
+                while (n > base && norm[n - 1] != '/') n--;
+                if (n > base) n--;
+                norm[n] = 0;
+            }
             continue;
         }
-        parts[nparts++] = start;
-        if (*p) { *p = 0; p++; }
+        if (n + 1 + len >= (int)sizeof(norm)) return -1;
+        norm[n++] = '/';
+        for (int i = 0; i < len; i++) norm[n++] = start[i];
+        norm[n] = 0;
     }
-    scpy(out, "/ram", cap);
-    for (int i = 0; i < nparts; i++) {
-        int n = slen(out);
-        if (n + 1 + slen(parts[i]) + 1 >= cap) break;
-        out[n++] = '/';
-        int j = 0;
-        while (parts[i][j] && n + 1 < cap) out[n++] = parts[i][j++];
-        out[n] = 0;
-    }
+    if (n >= cap) return -1;
+    for (int i = 0; i <= n; i++) out[i] = norm[i];
+    return 0;
+}
+
+static int resolve_or_err(const char *in, char *out, int cap, const char *who) {
+    if (resolve(in, out, cap) == 0) return 0;
+    err(who);
+    err(": path too long\n");
+    return -1;
 }
 
 /* ------------------------------------------------------- whole-file access */
@@ -263,8 +279,8 @@ static long load_input(const char *file) {
         return n;
     }
     if (!file || !file[0]) return -3;
-    char path[160];
-    resolve(file, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve(file, path, sizeof(path)) != 0) return -1;
     return read_file(path);
 }
 
@@ -316,7 +332,7 @@ static const char *command_names[] = {
     "head", "tail", "grep", "wc", "hexdump", "stat", "tree", "cp", "mv",
     "mkdir", "touch", "rm", "history", "ps", "free", "mount", "uptime",
     "date", "sleep", "reboot", "shutdown", "dmesg", "hostname", "lspci",
-    "find", "seq", "which", "time", "more", "sort", "lsblk", 0
+    "find", "seq", "which", "time", "more", "sort", "lsblk", "id", "run", 0
 };
 
 /* Tab completion for the command name at the start of the line. */
@@ -518,7 +534,7 @@ static void cmd_help(void) {
         "  history     - show command history\n"
         "  ps          - list processes\n"
         "  free        - show memory usage\n"
-        "  mount [dev] [dir] - show mounts or mount a block device\n"
+        "  mount       - show mounts (block filesystems unsupported)\n"
         "  uptime      - time since boot\n"
         "  date        - show RTC date and time\n"
         "  sleep <s>   - wait for seconds\n"
@@ -533,13 +549,15 @@ static void cmd_help(void) {
         "  hostname    - show the system hostname\n"
         "  lspci       - list PCI devices\n"
         "  lsblk       - list block devices\n"
+        "  id          - show uid and capabilities\n"
+        "  run <file>  - spawn an ELF and wait for it\n"
         "  reboot      - reboot the system\n"
         "  shutdown    - power off\n");
 }
 
 static void cmd_ls(const char *arg) {
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "ls") != 0) return;
     static char entries[256 * sizeof(sys_dirent_t)];
     long n = sys3(SYS_LIST, (long)path, (long)entries, sizeof(entries));
     if (n < 0) { err("ls: cannot access "); err(arg && arg[0] ? arg : "."); err("\n"); return; }
@@ -555,8 +573,8 @@ static void cmd_ls(const char *arg) {
 
 static void cmd_cd(const char *arg) {
     if (!arg || !arg[0]) { scpy(cwd, "/ram", sizeof(cwd)); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "cd") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_DIR) {
         err("cd: no such directory: "); err(arg); err("\n");
@@ -576,8 +594,8 @@ static void cmd_cat(const char *arg) {
         for (long i = 0; i < stdin_len; i++) out_ch(pipe_buf[i]);
         return;
     }
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "cat") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
         err("cat: cannot read "); err(arg); err("\n");
@@ -592,15 +610,14 @@ static void cmd_cat(const char *arg) {
         for (long i = 0; i < n; i++) out_ch(stream[i]);
         last = stream[n-1];
         off += n;
-        if (n < STREAM_MAX) break;
     }
     if (capture_len < 0 && off > 0 && last != '\n') out("\n");
 }
 
 static void cmd_create(const char *arg, int dir) {
     if (!arg || !arg[0]) { err(dir ? "mkdir: missing name\n" : "touch: missing name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), dir ? "mkdir" : "touch") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) == 0) {
         err(dir ? "mkdir: already exists: " : "touch: already exists: ");
@@ -609,7 +626,9 @@ static void cmd_create(const char *arg, int dir) {
     }
     long r = sys1(dir ? SYS_MKDIR : SYS_CREATE, (long)path);
     if (r != 0) {
-        if (r == -2) err(dir ? "mkdir: no such parent directory: " : "touch: no such parent directory: ");
+        if (r == -3) err(dir ? "mkdir: already exists: " : "touch: already exists: ");
+        else if (r == -2) err(dir ? "mkdir: no such parent directory: " : "touch: no such parent directory: ");
+        else if (r == -5) err(dir ? "mkdir: permission denied: " : "touch: permission denied: ");
         else err(dir ? "mkdir: failed: " : "touch: failed: ");
         err(arg); err("\n");
     }
@@ -621,7 +640,7 @@ static void rm_rec(const char *path, int depth) {
     if (n >= 0) {
         sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
         for (long i = 0; i < n; i++) {
-            char child[160];
+            char child[SYS_PATH_MAX];
             join_path(path, e[i].name, child, sizeof(child));
             if (e[i].type == CFS_T_DIR) rm_rec(child, depth + 1);
             sys1(SYS_UNLINK, (long)child);
@@ -638,8 +657,8 @@ static void cmd_rm(const char *arg) {
         arg += 3;
         while (*arg == ' ') arg++;
     } else if (streq(arg, "-r")) { err("rm: missing name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "rm") != 0) return;
     if (recursive) {
         if (streq(path, "/ram") || streq(path, "/ram/")) {
             err("rm: refusing to remove the root filesystem\n");
@@ -651,12 +670,13 @@ static void cmd_rm(const char *arg) {
     long r = sys1(SYS_UNLINK, (long)path);
     if (r == -1) { err("rm: not found: "); err(arg); err("\n"); }
     else if (r == -2) { err("rm: directory not empty: "); err(arg); err("\n"); }
+    else if (r == -5) { err("rm: permission denied: "); err(arg); err("\n"); }
 }
 
 static void cmd_stat(const char *arg) {
     if (!arg || !arg[0]) { err("stat: missing file name\n"); return; }
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "stat") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0) {
         err("stat: cannot stat "); err(arg); err("\n");
@@ -675,21 +695,22 @@ static void cmd_cp(const char *arg, int move) {
         err(move ? "mv: missing source\n" : "cp: missing source\n");
         return;
     }
-    char src[160], srcname[LINE_MAX];
+    char src[SYS_PATH_MAX], srcname[LINE_MAX];
     scpy(srcname, tok, sizeof(srcname));
-    resolve(tok, src, sizeof(src));
+    if (resolve_or_err(tok, src, sizeof(src), move ? "mv" : "cp") != 0) return;
     if (!next_tok(&p, tok, sizeof(tok))) {
         err(move ? "mv: missing destination\n" : "cp: missing destination\n");
         return;
     }
-    char dst[160];
-    resolve(tok, dst, sizeof(dst));
+    char dst[SYS_PATH_MAX];
+    if (resolve_or_err(tok, dst, sizeof(dst), move ? "mv" : "cp") != 0) return;
 
     if (move) {
         long r = sys2(SYS_RENAME, (long)src, (long)dst);
         if (r == 0) return;
         if (r == -1) { err("mv: not found: "); err(srcname); err("\n"); }
         else if (r == -2) { err("mv: destination exists: "); err(tok); err("\n"); }
+        else if (r == -5) { err("mv: permission denied\n"); }
         else { err("mv: failed\n"); }
         return;
     }
@@ -717,8 +738,8 @@ static void cmd_wc(const char *arg) {
         wc_count(pipe_buf, stdin_len, &lines, &words, &inword);
         total = stdin_len;
     } else {
-        char path[160];
-        resolve(arg, path, sizeof(path));
+        char path[SYS_PATH_MAX];
+        if (resolve_or_err(arg, path, sizeof(path), "wc") != 0) return;
         static sys_dirent_t st;
         if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0 || st.type != CFS_T_FILE) {
             err("wc: cannot read "); err(arg); err("\n");
@@ -729,7 +750,6 @@ static void cmd_wc(const char *arg) {
             if (n <= 0) break;
             wc_count(stream, n, &lines, &words, &inword);
             total += n;
-            if (n < STREAM_MAX) break;
         }
     }
     outnum(lines); out(" "); outnum(words); out(" "); outnum(total);
@@ -823,7 +843,7 @@ static void tree_rec(const char *path, int depth) {
         if (e[i].type == CFS_T_DIR) {
             out("/\n");
             tree_budget--;
-            char child[160];
+            char child[SYS_PATH_MAX];
             join_path(path, e[i].name, child, sizeof(child));
             tree_rec(child, depth + 1);
         } else {
@@ -833,8 +853,8 @@ static void tree_rec(const char *path, int depth) {
     }
 }
 static void cmd_tree(const char *arg) {
-    char path[160];
-    resolve(arg, path, sizeof(path));
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg && arg[0] ? arg : ".", path, sizeof(path), "tree") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)path, (long)&st, sizeof(st)) != 0) {
         err("tree: cannot access "); err(arg && arg[0] ? arg : "."); err("\n");
@@ -853,7 +873,7 @@ static void find_rec(const char *path, const char *needle, int depth, int maxdep
     if (n < 0) return;
     sys_dirent_t *e = (sys_dirent_t*)tree_entries[depth];
     for (long i = 0; i < n; i++) {
-        char child[160];
+        char child[SYS_PATH_MAX];
         join_path(path, e[i].name, child, sizeof(child));
         if (!needle[0] || contains_n(child, slen(child), needle)) { out(child); out("\n"); }
         if (e[i].type == CFS_T_DIR) find_rec(child, needle, depth + 1, maxdepth);
@@ -865,8 +885,8 @@ static void cmd_find(const char *arg) {
     char tok[LINE_MAX];
     const char *p = arg;
     if (!next_tok(&p, tok, sizeof(tok))) { err("usage: find <dir> [name] [maxdepth]\n"); return; }
-    char root[160];
-    resolve(tok, root, sizeof(root));
+    char root[SYS_PATH_MAX];
+    if (resolve_or_err(tok, root, sizeof(root), "find") != 0) return;
     static sys_dirent_t st;
     if (sys3(SYS_STAT, (long)root, (long)&st, sizeof(st)) != 0) {
         err("find: cannot access "); err(tok); err("\n");
@@ -929,7 +949,7 @@ static void cmd_sort(const char *arg) {
     long n = load_input(file);
     if (n < 0) { input_err("sort", file, n); return; }
 
-    #define SORT_MAX_LINES 2048
+    #define SORT_MAX_LINES 16384
     static int offs[SORT_MAX_LINES], lens[SORT_MAX_LINES];
     int count = 0;
     long i = 0;
@@ -942,17 +962,45 @@ static void cmd_sort(const char *arg) {
         count++;
         if (i < n) i++;
     }
-    /* insertion sort by line content */
-    for (int a = 1; a < count; a++) {
-        int o = offs[a], l = lens[a];
-        int b = a - 1;
-        while (b >= 0 && line_cmp(filebuf + offs[b], lens[b], filebuf + o, l) > 0) {
-            offs[b + 1] = offs[b];
-            lens[b + 1] = lens[b];
-            b--;
+    /* heapsort by line content */
+    for (int start = count / 2 - 1; start >= 0; start--) {
+        int root = start;
+        for (;;) {
+            int child = root * 2 + 1;
+            if (child >= count) break;
+            if (child + 1 < count &&
+                line_cmp(filebuf + offs[child], lens[child],
+                         filebuf + offs[child + 1], lens[child + 1]) < 0)
+                child++;
+            if (line_cmp(filebuf + offs[root], lens[root],
+                         filebuf + offs[child], lens[child]) < 0) {
+                int to = offs[root], tl = lens[root];
+                offs[root] = offs[child]; lens[root] = lens[child];
+                offs[child] = to; lens[child] = tl;
+                root = child;
+            } else break;
         }
-        offs[b + 1] = o;
-        lens[b + 1] = l;
+    }
+    for (int end = count - 1; end > 0; end--) {
+        int to = offs[0], tl = lens[0];
+        offs[0] = offs[end]; lens[0] = lens[end];
+        offs[end] = to; lens[end] = tl;
+        int root = 0;
+        for (;;) {
+            int child = root * 2 + 1;
+            if (child >= end) break;
+            if (child + 1 < end &&
+                line_cmp(filebuf + offs[child], lens[child],
+                         filebuf + offs[child + 1], lens[child + 1]) < 0)
+                child++;
+            if (line_cmp(filebuf + offs[root], lens[root],
+                         filebuf + offs[child], lens[child]) < 0) {
+                int o = offs[root], l = lens[root];
+                offs[root] = offs[child]; lens[root] = lens[child];
+                offs[child] = o; lens[child] = l;
+                root = child;
+            } else break;
+        }
     }
     for (int a = 0; a < count; a++) {
         if (unique && a > 0 &&
@@ -1004,7 +1052,7 @@ static void cmd_history(void) {
 }
 
 static void cmd_ps(void) {
-    static sys_procinfo_t list[16];
+    static sys_procinfo_t list[256];
     long n = sys2(SYS_PS, (long)list, sizeof(list));
     if (n < 0) { err("ps: failed\n"); return; }
     out("  PID  PPID STATE NAME\n");
@@ -1046,58 +1094,34 @@ static void cmd_mount(const char *arg) {
     }
 
     /* Resolve device path: allow /dev/sda or just sda */
-    char devpath[160];
-    if (starts(dev, "/dev/")) scpy(devpath, dev + 5, sizeof(devpath));
-    else if (starts(dev, "/dev")) scpy(devpath, dev + 4, sizeof(devpath));
-    else scpy(devpath, dev, sizeof(devpath));
+    const char *devpath = dev;
+    if (starts(dev, "/dev/")) devpath = dev + 5;
+    else if (streq(dev, "/dev")) devpath = "";
+    if (!devpath[0]) { err("mount: invalid device name\n"); return; }
 
-    /* Read first sector of the device to check for a filesystem */
-    static char sector[512];
-    long r = sys_blkread(devpath, 0, sector, 1, 0);
-    if (r < 0) { err("mount: cannot read device "); err(dev); err("\n"); return; }
-
-    /* Create mount point directory */
-    char mntpath[160];
-    /* Skip leading slashes in target */
-    const char *t = target;
-    while (*t == '/') t++;
-    if (t[0] == 0) scpy(mntpath, "/ram", sizeof(mntpath));
-    else if (starts(t, "ram/")) { scpy(mntpath, "/ram/", sizeof(mntpath)); int l = slen(mntpath); scpy(mntpath + l, t + 4, sizeof(mntpath) - l); }
-    else { scpy(mntpath, "/ram/", sizeof(mntpath)); int l = slen(mntpath); scpy(mntpath + l, t, sizeof(mntpath) - l); }
-    sys1(SYS_MKDIR, (long)mntpath);
-
-    /* For now, expose the device as a file at the mount point */
-    static char devfile[512 * 16]; /* up to 8 sectors */
-    long total = 0;
     sys_blkinfo_t info[16];
     long ni = sys_blkinfo(info, 16);
-    uint64_t sectors = 0;
+    if (ni < 0) { err("mount: cannot enumerate block devices\n"); return; }
+    int found = 0;
     for (long i = 0; i < ni; i++) {
-        if (streq(info[i].name, devpath)) { sectors = info[i].sector_count; break; }
+        if (streq(info[i].name, devpath)) { found = 1; break; }
     }
-    if (sectors == 0) {
-        err("mount: unknown device "); err(devpath); err("\n"); return;
-    }
-    if (sectors > 16) sectors = 16; /* limit to 8 KiB for now */
+    if (!found) { err("mount: unknown device "); err(dev); err("\n"); return; }
 
-    for (uint64_t s = 0; s < sectors; s++) {
-        long rr = sys_blkread(devpath, s, devfile + total * 512, 1, s);
-        if (rr < 0) break;
-        total++;
+    char mntpath[SYS_PATH_MAX];
+    if (resolve_or_err(target, mntpath, sizeof(mntpath), "mount") != 0) return;
+    static sys_dirent_t st;
+    if (sys3(SYS_STAT, (long)mntpath, (long)&st, sizeof(st)) != 0) {
+        err("mount: mount point does not exist: "); err(target); err("\n");
+        return;
+    }
+    if (st.type != CFS_T_DIR) {
+        err("mount: not a directory: "); err(target); err("\n");
+        return;
     }
 
-    /* Write as a file at mount point */
-    char file[160];
-    scpy(file, mntpath, sizeof(file));
-    int l = slen(file);
-    if (l > 0 && file[l-1] != '/') { file[l] = '/'; file[l+1] = 0; }
-    scpy(file + l + 1, devpath, sizeof(file) - l - 1);
-
-    if (sys3(SYS_WRITEFILE, (long)file, (long)devfile, (long)(total * 512)) < 0) {
-        err("mount: cannot write to "); err(mntpath); err("\n");
-    } else {
-        out("mounted "); out(dev); out(" on "); out(mntpath); out("\n");
-    }
+    /* InsaneOS has no block-device filesystem driver; never fake a mount. */
+    err("mount: unsupported filesystem on /dev/"); err(devpath); err("\n");
 }
 
 static void cmd_uptime(void) {
@@ -1129,7 +1153,6 @@ static void cmd_dmesg(void) {
         if (n <= 0) break;
         for (long i = 0; i < n; i++) out_ch(buf[i]);
         off += n;
-        if (n < (long)sizeof(buf)) break;
     }
 }
 
@@ -1176,9 +1199,50 @@ static void cmd_lsblk(void) {
         for (int k = 0; k < pad; k++) out(" ");
         outnum(list[i].sector_count);
         out("   ");
-        uint64_t mb = list[i].sector_count * 512 / (1024 * 1024);
+        uint8_t shift = list[i].sector_size_shift;
+        if (shift > 20) shift = 9;
+        uint64_t sector_size = 1ULL << shift;
+        uint64_t mb = (list[i].sector_count * sector_size) / (1024 * 1024);
         outnum(mb);
         out(" MiB\n");
+    }
+}
+
+static void cmd_id(void) {
+    long uid = sys0(SYS_GETUID);
+    long caps = sys0(SYS_GETCAPS);
+    out("uid="); outnum(uid); out(" caps="); outnum(caps); out(" (");
+    int any = 0;
+    if (caps & 1) { out("SYS_ADMIN"); any = 1; }
+    if (caps & 2) { if (any) out(","); out("SYS_BOOT"); any = 1; }
+    if (caps & 4) { if (any) out(","); out("SYS_RAWIO"); any = 1; }
+    if (!any) out("none");
+    out(")\n");
+}
+
+static void cmd_run(const char *arg) {
+    if (!arg || !arg[0]) { err("run: missing program\n"); return; }
+    char path[SYS_PATH_MAX];
+    if (resolve_or_err(arg, path, sizeof(path), "run") != 0) return;
+    long pid = sys2(SYS_SPAWN, (long)path, 0);
+    if (pid < 0) {
+        err("run: ");
+        if (pid == -2) err("not found or not executable: ");
+        else if (pid == -5) err("permission denied: ");
+        else if (pid == -3) err("out of memory: ");
+        else if (pid == -4) err("invalid executable: ");
+        else if (pid == -6) err("process limit reached: ");
+        else err("failed: ");
+        err(arg); err("\n");
+        return;
+    }
+    int status = 0;
+    long r = sys2(SYS_WAITPID, pid, (long)&status);
+    if (r != pid) { err("run: wait failed\n"); return; }
+    if (status != 0) {
+        out("[pid "); outnum(pid); out("] exited with status ");
+        if (status < 0) { out("-"); outnum(-status); } else outnum(status);
+        out("\n");
     }
 }
 
@@ -1241,6 +1305,8 @@ static void run_cmd(const char *line) {
     else if (streq(cmd, "hostname")) cmd_hostname();
     else if (streq(cmd, "lspci")) cmd_lspci();
     else if (streq(cmd, "lsblk")) cmd_lsblk();
+    else if (streq(cmd, "id")) cmd_id();
+    else if (streq(cmd, "run")) cmd_run(arg);
     else if (streq(cmd, "reboot")) { out("rebooting...\n"); sys0(SYS_REBOOT); }
     else if (streq(cmd, "shutdown")) { out("shutting down...\n"); sys0(SYS_SHUTDOWN); }
     else if (cmd[0]) {
@@ -1309,8 +1375,13 @@ static void run(const char *line) {
             int n = capture_len;
             int was_truncated = capture_truncated;
             capture_len = -1;
-            char path[160];
-            resolve(target, path, sizeof(path));
+            char path[SYS_PATH_MAX];
+            if (resolve(target, path, sizeof(path)) != 0) {
+                capture_len = -1;
+                stdin_len = -1;
+                err("ish: path too long\n");
+                return;
+            }
             if (append) {
                 /* filebuf is free once the command has finished; reuse it. */
                 long m = read_file(path);

@@ -64,6 +64,10 @@ void keyboard_irq_handler(void) {
     if (c) kbd_push(c);
 }
 
+int keyboard_has_input(void) {
+    return kbd_head != kbd_tail;
+}
+
 int keyboard_getchar_nonblock(void) {
     if (kbd_head == kbd_tail) return -1;
     char c = kbd_buf[kbd_tail];

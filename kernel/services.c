@@ -113,8 +113,7 @@ static int svc_health(void) {
 }
 
 static int svc_scheduler(void) {
-    sys_procinfo_t list[16];
-    int n = proc_list(list, 16);
+    int n = proc_list(NULL, 0);
     if (n < 1) return -1;
     kprintf_serial("scheduler: %d process(es) tracked\n", n);
     return 0;
