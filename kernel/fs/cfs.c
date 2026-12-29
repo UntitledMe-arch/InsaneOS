@@ -478,3 +478,84 @@ int cfs_verify_integrity(void) {
     }
     return 0;
 }
+
+int cfs_format_device(const char *device) {
+    if (!device || !device[0]) return SYS_MKFS_EINVAL;
+
+    /* Bounded length scan so short/overlong inputs are handled safely. */
+    size_t len = 0;
+    while (len < 64 && device[len]) len++;
+    if (len == 0 || len >= 64) return SYS_MKFS_EINVAL;
+
+    const char *name = device;
+    size_t name_len = len;
+    if (len >= 5 && kstrncmp(device, "/dev/", 5) == 0) {
+        name = device + 5;
+        name_len = len - 5;
+    }
+    if (name_len == 0) return SYS_MKFS_EINVAL;
+
+    char devname[sizeof(((blk_device_t *)0)->name)];
+    if (name_len >= sizeof(devname)) return SYS_MKFS_EINVAL;
+    kmemcpy(devname, name, name_len);
+    devname[name_len] = '\0';
+
+    int idx = blk_find(devname);
+    if (idx < 0) return SYS_MKFS_ENODEV;
+    blk_device_t *dev = blk_get(idx);
+    if (!dev) return SYS_MKFS_ENODEV;
+    if (!dev->ops || !dev->ops->write_sectors) return SYS_MKFS_EINVAL;
+    if (dev->sector_count == 0) return SYS_MKFS_EINVAL;
+
+    uint32_t sector_size = dev->sector_size;
+    if (sector_size == 0 && dev->sector_size_shift > 0 &&
+        dev->sector_size_shift < 31) {
+        sector_size = 1u << dev->sector_size_shift;
+    }
+    if (sector_size == 0) sector_size = 512;
+    if (sector_size > 65536 ||
+        sector_size < (uint32_t)sizeof(cfs_super_t))
+        return SYS_MKFS_EINVAL;
+
+    if (dev->sector_count > UINT64_MAX / (uint64_t)sector_size)
+        return SYS_MKFS_EINVAL;
+    uint64_t total_bytes = dev->sector_count * (uint64_t)sector_size;
+    if (total_bytes < (uint64_t)CFS_MIN_DEVICE_SIZE) return SYS_MKFS_ENOSPC;
+
+    cfs_super_t sb;
+    kmemset(&sb, 0, sizeof(sb));
+    sb.magic = CFS_MAGIC;
+    sb.version = CFS_VERSION;
+    sb.total_size = total_bytes > 0xFFFFFFFFULL ? 0xFFFFFFFFu
+                                                 : (uint32_t)total_bytes;
+    sb.file_count = 0;
+    sb.table_offset = CFS_TABLE_OFFSET;
+    sb.data_offset = CFS_DATA_OFFSET;
+    sb.reserved[0] = 0;
+    sb.reserved[1] = 0;
+
+    blk_dma_t dma;
+    if (blk_dma_alloc((size_t)sector_size, &dma) != 0)
+        return SYS_MKFS_ENOMEM;
+
+    uint64_t meta_sectors =
+        ((uint64_t)CFS_DATA_OFFSET + (uint64_t)sector_size - 1) /
+        (uint64_t)sector_size;
+    for (uint64_t lba = 0; lba < meta_sectors; lba++) {
+        kmemset(dma.virt, 0, (size_t)sector_size);
+        if (lba == 0) kmemcpy(dma.virt, &sb, sizeof(sb));
+        if (blk_write(dev->name, lba, (const uint8_t *)dma.virt, 1) != 0) {
+            blk_dma_free(&dma);
+            return SYS_MKFS_EIO;
+        }
+    }
+
+    /* Best-effort cache flush: some drivers (e.g. VirtIO) do not implement
+     * a usable flush command, but the metadata writes above already succeeded. */
+    (void)blk_flush(dev->name);
+    blk_dma_free(&dma);
+
+    kprintf("[FS] CFS: formatted %s (%u-byte sectors, %llu bytes)\n",
+            dev->name, sector_size, (unsigned long long)total_bytes);
+    return SYS_MKFS_OK;
+}

@@ -13,7 +13,7 @@
 #define BLK_TYPE_SDMMC   5
 
 /* Maximum number of registered block devices */
-#define BLK_MAX_DEVICES  16
+#define BLK_MAX_DEVICES  64
 #define BLK_MAX_PARTITIONS 16
 
 /* I/O direction */
@@ -85,6 +85,7 @@ struct blk_device {
     uint64_t part_start_lba;     /* offset into parent, in sectors */
     uint64_t part_sector_count;  /* partition size in sectors */
     bool is_partition;
+    bool partitions_scanned;     /* whole disk already scanned */
 };
 
 /* Register a block device. Returns index on success, -1 on failure. */
@@ -114,6 +115,10 @@ void blk_device_put(struct blk_device *dev);
 
 /* Scan a whole-disk device for MBR/GPT partitions and register them. */
 int blk_scan_partitions(struct blk_device *dev);
+
+/* Scan every unpartitioned whole-disk device once. Safe to call after all
+ * storage drivers have registered their devices. */
+void blk_scan_all_partitions(void);
 
 /* DMA-safe buffer allocator (pages via PMM). Returns virtual + physical addr. */
 typedef struct {

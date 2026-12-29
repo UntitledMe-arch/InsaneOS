@@ -332,7 +332,8 @@ static const char *command_names[] = {
     "head", "tail", "grep", "wc", "hexdump", "stat", "tree", "cp", "mv",
     "mkdir", "touch", "rm", "history", "ps", "free", "mount", "uptime",
     "date", "sleep", "reboot", "shutdown", "dmesg", "hostname", "lspci",
-    "find", "seq", "which", "time", "more", "sort", "lsblk", "id", "run", 0
+    "find", "seq", "which", "time", "more", "sort", "lsblk", "blkread",
+    "blkwrite", "blkflush", "mkfs.cfs", "id", "run", 0
 };
 
 /* Tab completion for the command name at the start of the line. */
@@ -549,6 +550,10 @@ static void cmd_help(void) {
         "  hostname    - show the system hostname\n"
         "  lspci       - list PCI devices\n"
         "  lsblk       - list block devices\n"
+        "  blkread <dev> <lba> [n] - dump block device sectors\n"
+        "  blkwrite <dev> <lba> <hex> - write hex bytes to one sector\n"
+        "  blkflush <dev> - flush block device caches\n"
+        "  mkfs.cfs <dev> - format a block device as empty CFS\n"
         "  id          - show uid and capabilities\n"
         "  run <file>  - spawn an ELF and wait for it\n"
         "  reboot      - reboot the system\n"
@@ -1180,15 +1185,18 @@ static void cmd_lspci(void) {
 }
 
 static void cmd_lsblk(void) {
-    static sys_blkinfo_t list[16];
-    long n = sys_blkinfo(list, 16);
+    static sys_blkinfo_t list[64];
+    long n = sys_blkinfo(list, 64);
     if (n < 0) { err("lsblk: failed\n"); return; }
     if (n == 0) { out("no block devices found\n"); return; }
-    out("NAME       TYPE    SECTORS      SIZE\n");
+    out("NAME              TYPE    KIND  SECTORS      SIZE      OFFSET\n");
     const char *typenames[] = { "", "ATA", "AHCI", "NVMe", "VirtIO", "SD/MMC" };
     for (long i = 0; i < n; i++) {
-        out("  /dev/"); out(list[i].name);
-        int pad = 10 - slen(list[i].name);
+        int is_part = list[i].is_partition ? 1 : 0;
+        if (is_part) out("    /dev/"); else out("  /dev/");
+        out(list[i].name);
+        int used = (is_part ? 9 : 7) + slen(list[i].name);
+        int pad = 18 - used;
         if (pad < 1) pad = 1;
         for (int k = 0; k < pad; k++) out(" ");
         const char *t = (list[i].type >= 1 && list[i].type <= 5)
@@ -1197,14 +1205,248 @@ static void cmd_lsblk(void) {
         pad = 8 - slen(t);
         if (pad < 1) pad = 1;
         for (int k = 0; k < pad; k++) out(" ");
-        outnum(list[i].sector_count);
-        out("   ");
+        const char *kind = is_part ? "part" : "disk";
+        out(kind);
+        pad = 6 - slen(kind);
+        if (pad < 1) pad = 1;
+        for (int k = 0; k < pad; k++) out(" ");
+        outnum((long)list[i].sector_count);
+        out("  ");
         uint8_t shift = list[i].sector_size_shift;
         if (shift > 20) shift = 9;
         uint64_t sector_size = 1ULL << shift;
         uint64_t mb = (list[i].sector_count * sector_size) / (1024 * 1024);
-        outnum(mb);
-        out(" MiB\n");
+        outnum((long)mb);
+        out(" MiB  ");
+        uint64_t offset = is_part ? list[i].part_start_lba : 0;
+        outnum((long)offset);
+        out("\n");
+    }
+}
+
+static char blk_io_buf[4096];
+
+static int parse_u64_(const char *s, uint64_t *out) {
+    if (!s || !*s || !out) return 0;
+    uint64_t v = 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return 0;
+        unsigned d = (unsigned)(*s - '0');
+        if (v > (0xFFFFFFFFFFFFFFFFULL - d) / 10ULL) return 0;
+        v = v * 10ULL + d;
+    }
+    *out = v;
+    return 1;
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int find_blk_info(const char *dev, sys_blkinfo_t *out) {
+    if (!dev || !dev[0]) return 0;
+    const char *name = dev;
+    if (starts(name, "/dev/")) name += 5;
+    if (!name[0]) return 0;
+    static sys_blkinfo_t list[64];
+    long n = sys_blkinfo(list, 64);
+    if (n < 0) return 0;
+    for (long i = 0; i < n; i++) {
+        if (streq(list[i].name, name)) {
+            if (out) *out = list[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t blk_sector_size(const sys_blkinfo_t *info) {
+    uint8_t shift = info->sector_size_shift;
+    if (shift > 12) shift = 12;
+    return (uint32_t)(1U << shift);
+}
+
+static void cmd_blkread(const char *arg) {
+    char dev[LINE_MAX], tok[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, dev, sizeof(dev)) ||
+        !next_tok(&p, tok, sizeof(tok))) {
+        err("blkread: usage: blkread <dev> <lba> [count]\n");
+        return;
+    }
+    uint64_t lba = 0;
+    if (!parse_u64_(tok, &lba)) {
+        err("blkread: invalid lba: "); err(tok); err("\n");
+        return;
+    }
+    int count = 1;
+    if (next_tok(&p, tok, sizeof(tok))) {
+        uint64_t c = 0;
+        if (!parse_u64_(tok, &c) || c < 1 || c > 64) {
+            err("blkread: invalid count: "); err(tok); err("\n");
+            return;
+        }
+        count = (int)c;
+    }
+    if (lba > 0xFFFFFFFFFFFFFFFFULL - (uint64_t)(count - 1)) {
+        err("blkread: invalid lba\n");
+        return;
+    }
+    sys_blkinfo_t info;
+    if (!find_blk_info(dev, &info)) {
+        err("blkread: unknown device: "); err(dev); err("\n");
+        return;
+    }
+    uint32_t ssize = blk_sector_size(&info);
+    if (ssize == 0 || ssize > (uint32_t)sizeof(blk_io_buf)) {
+        err("blkread: unsupported sector size\n");
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        for (uint32_t k = 0; k < ssize; k++) blk_io_buf[k] = 0;
+        long r = sys4(SYS_BLKREAD, (long)dev, (long)blk_io_buf, 1,
+                      (long)(lba + (uint64_t)i));
+        if (r != 0) {
+            err("blkread: I/O error\n");
+            return;
+        }
+        out("sector "); outnum(i); out(" lba ");
+        outnum((long)(lba + (uint64_t)i)); out(":\n");
+        for (uint32_t off = 0; off < ssize; off += 16) {
+            outhex((unsigned long)off, 8); out("  ");
+            for (int j = 0; j < 16; j++) {
+                if (off + (uint32_t)j < ssize)
+                    outhex((unsigned char)blk_io_buf[off + (uint32_t)j], 2);
+                else
+                    out("  ");
+                out_ch(' ');
+            }
+            out(" |");
+            for (int j = 0; j < 16 && off + (uint32_t)j < ssize; j++) {
+                unsigned char c = (unsigned char)blk_io_buf[off + (uint32_t)j];
+                out_ch(c >= 32 && c < 127 ? (char)c : '.');
+            }
+            out("|\n");
+        }
+    }
+}
+
+static void cmd_blkwrite(const char *arg) {
+    char dev[LINE_MAX], lba_tok[LINE_MAX], hex[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, dev, sizeof(dev)) ||
+        !next_tok(&p, lba_tok, sizeof(lba_tok)) ||
+        !next_tok(&p, hex, sizeof(hex))) {
+        err("blkwrite: usage: blkwrite <dev> <lba> <hexbytes>\n");
+        return;
+    }
+    uint64_t lba = 0;
+    if (!parse_u64_(lba_tok, &lba)) {
+        err("blkwrite: invalid lba: "); err(lba_tok); err("\n");
+        return;
+    }
+    const char *h = hex;
+    if (h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h += 2;
+    int hlen = slen(h);
+    if (hlen == 0 || (hlen & 1) || hlen > (int)(sizeof(blk_io_buf) * 2)) {
+        err("blkwrite: invalid hex data\n");
+        return;
+    }
+    sys_blkinfo_t info;
+    if (!find_blk_info(dev, &info)) {
+        err("blkwrite: unknown device: "); err(dev); err("\n");
+        return;
+    }
+    uint32_t ssize = blk_sector_size(&info);
+    if (ssize == 0 || ssize > (uint32_t)sizeof(blk_io_buf)) {
+        err("blkwrite: unsupported sector size\n");
+        return;
+    }
+    int nbytes = hlen / 2;
+    if ((uint32_t)nbytes > ssize) {
+        err("blkwrite: data exceeds sector size\n");
+        return;
+    }
+    for (int i = 0; i < (int)sizeof(blk_io_buf); i++) blk_io_buf[i] = 0;
+    for (int i = 0; i < nbytes; i++) {
+        int hi = hex_nibble(h[i * 2]);
+        int lo = hex_nibble(h[i * 2 + 1]);
+        if (hi < 0 || lo < 0) {
+            err("blkwrite: invalid hex data\n");
+            return;
+        }
+        blk_io_buf[i] = (char)((hi << 4) | lo);
+    }
+    long r = sys4(SYS_BLKWRITE, (long)dev, (long)blk_io_buf, 1, (long)lba);
+    if (r != 0) {
+        err("blkwrite: I/O error\n");
+        return;
+    }
+    out("wrote "); outnum(nbytes); out(" bytes to ");
+    out(dev); out(" @ "); outnum((long)lba); out("\n");
+}
+
+static void cmd_blkflush(const char *arg) {
+    char dev[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, dev, sizeof(dev))) {
+        err("blkflush: usage: blkflush <dev>\n");
+        return;
+    }
+    long r = sys3(SYS_BLKFLUSH, (long)dev, 0, 0);
+    if (r != 0) {
+        err("blkflush: flush failed\n");
+        return;
+    }
+    out("flushed "); out(dev); out("\n");
+}
+
+static void cmd_mkfs(const char *arg) {
+    char dev[LINE_MAX], extra[LINE_MAX];
+    const char *p = arg;
+    if (!next_tok(&p, dev, sizeof(dev)) || !dev[0]) {
+        err("mkfs.cfs: usage: mkfs.cfs <device>\n");
+        return;
+    }
+    if (next_tok(&p, extra, sizeof(extra))) {
+        err("mkfs.cfs: usage: mkfs.cfs <device>\n");
+        return;
+    }
+
+    const char *devname = dev;
+    if (starts(devname, "/dev/")) devname += 5;
+    if (!devname[0]) {
+        err("mkfs.cfs: invalid device name: "); err(dev); err("\n");
+        return;
+    }
+
+    sys_blkinfo_t info;
+    if (!find_blk_info(devname, &info)) {
+        err("mkfs.cfs: unknown device: "); err(dev); err("\n");
+        return;
+    }
+
+    long r = sys1(SYS_MKFS, (long)devname);
+    if (r == SYS_MKFS_OK) {
+        out("formatted /dev/"); out(devname); out(" as CFS (");
+        outnum((long)info.sector_count); out(" sectors, ");
+        outnum((long)blk_sector_size(&info)); out(" bytes/sector)\n");
+    } else if (r == SYS_MKFS_EINVAL) {
+        err("mkfs.cfs: invalid device or unsupported geometry: "); err(dev); err("\n");
+    } else if (r == SYS_MKFS_ENODEV) {
+        err("mkfs.cfs: no such device: "); err(dev); err("\n");
+    } else if (r == SYS_MKFS_ENOSPC) {
+        err("mkfs.cfs: device too small for CFS: "); err(dev); err("\n");
+    } else if (r == SYS_MKFS_EIO) {
+        err("mkfs.cfs: I/O error: "); err(dev); err("\n");
+    } else if (r == SYS_MKFS_ENOMEM) {
+        err("mkfs.cfs: out of memory\n");
+    } else {
+        err("mkfs.cfs: format failed: "); err(dev);
+        err(" (code "); errnum(r < 0 ? -r : r); err(")\n");
     }
 }
 
@@ -1305,6 +1547,10 @@ static void run_cmd(const char *line) {
     else if (streq(cmd, "hostname")) cmd_hostname();
     else if (streq(cmd, "lspci")) cmd_lspci();
     else if (streq(cmd, "lsblk")) cmd_lsblk();
+    else if (streq(cmd, "blkread")) cmd_blkread(arg);
+    else if (streq(cmd, "blkwrite")) cmd_blkwrite(arg);
+    else if (streq(cmd, "blkflush")) cmd_blkflush(arg);
+    else if (streq(cmd, "mkfs.cfs")) cmd_mkfs(arg);
     else if (streq(cmd, "id")) cmd_id();
     else if (streq(cmd, "run")) cmd_run(arg);
     else if (streq(cmd, "reboot")) { out("rebooting...\n"); sys0(SYS_REBOOT); }

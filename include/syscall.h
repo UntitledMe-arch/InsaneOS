@@ -44,6 +44,18 @@
 #define SYS_CAPSET      33
 #define SYS_GETUID      34
 #define SYS_GETCAPS     35
+#define SYS_BLKFLUSH    36
+#define SYS_MKFS        37
+
+/* SYS_MKFS: a1 = block device name ("vda" or "/dev/vda"). Formats the
+ * device as an empty CFS filesystem. Requires CAP_SYS_RAWIO.
+ * Returns SYS_MKFS_OK (0) or one of the negative error codes below. */
+#define SYS_MKFS_OK      0
+#define SYS_MKFS_EINVAL  (-1) /* invalid name/device or unsupported geometry */
+#define SYS_MKFS_ENODEV  (-2) /* block device not found */
+#define SYS_MKFS_ENOSPC  (-3) /* device too small for CFS metadata */
+#define SYS_MKFS_EIO     (-4) /* write or flush failed */
+#define SYS_MKFS_ENOMEM  (-5) /* temporary DMA buffer allocation failed */
 
 /* SYS_SPAWN flags (second argument). Without SPAWN_INHERIT_CREDS the child
  * runs unprivileged (no capabilities, nobody uid when the parent is root). */
@@ -92,8 +104,9 @@ typedef struct {
     uint8_t type;         /* BLK_TYPE_* */
     uint8_t port;         /* controller/port index */
     uint8_t sector_size_shift; /* log2(sector size), usually 9 (512) */
-    uint8_t reserved;
+    uint8_t is_partition; /* 1 if this entry is a partition */
     uint64_t sector_count;  /* total sectors */
+    uint64_t part_start_lba; /* offset in parent disk (0 for whole disk) */
 } __attribute__((packed)) sys_blkinfo_t;
 
 /* Filled by SYS_TIME from the CMOS real-time clock (local time). */

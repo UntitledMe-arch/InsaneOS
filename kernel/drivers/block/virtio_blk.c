@@ -89,7 +89,7 @@ static uint32_t virtio_blk_used_idx = 0;
 /* Virtqueue, header/status and data bounce buffer use static,
  * physically-contiguous kernel memory. QEMU's legacy virtio-pci reads the
  * queue PFN and the descriptor addresses from these. */
-static uint8_t vq_mem[8192] __attribute__((aligned(4096)));   /* virtqueue */
+static uint8_t vq_mem[16384] __attribute__((aligned(4096)));  /* desc + avail + used */
 static uint8_t vq_hdr_and_status[256] __attribute__((aligned(4096))); /* hdr+status */
 static uint8_t vq_bounce_buf[4096 * 256] __attribute__((aligned(4096))); /* max 256 sectors */
 
@@ -134,8 +134,9 @@ static inline void virtio_notify_queue(uint16_t idx) {
     outw(virtio_blk_io_base + VIRTIO_PCI_QUEUE_NOTIFY, idx);
 }
 
-/* Virtqueue layout inside the contiguous DMA region vq_dma:
- *   desc table  | avail ring | used ring  (each sub-region 4-byte aligned) */
+/* Legacy virtqueue layout inside the contiguous DMA region vq_mem:
+ *   desc table | avail ring | padding | used ring
+ * The used ring starts at the next page boundary after the avail ring. */
 static inline uint8_t *vq_buf(void) { return vq_mem; }
 static inline struct vring_desc *vq_desc(void) {
     return (struct vring_desc *)vq_buf();
@@ -143,15 +144,18 @@ static inline struct vring_desc *vq_desc(void) {
 static inline size_t vq_desc_bytes(void) {
     return (size_t)virtio_blk_queue_size * sizeof(struct vring_desc);
 }
+static inline size_t vq_avail_offset(void) {
+    return vq_desc_bytes();
+}
 static inline struct vring_avail *vq_avail(void) {
-    return (struct vring_avail *)(vq_buf() + 4096);
+    return (struct vring_avail *)(vq_buf() + vq_avail_offset());
 }
 static inline size_t vq_avail_bytes(void) {
     return 4 + (size_t)virtio_blk_queue_size * 2; /* flags + idx + ring */
 }
-/* Used ring starts right after the avail region, 8-byte aligned. */
+/* Used ring starts at the next page boundary after the avail region. */
 static inline size_t vq_used_offset(void) {
-    return ALIGN_UP(4096 + vq_avail_bytes(), 8);
+    return ALIGN_UP(vq_avail_offset() + vq_avail_bytes(), 4096);
 }
 static inline struct vring_used *vq_used(void) {
     return (struct vring_used *)(vq_buf() + vq_used_offset());
@@ -189,8 +193,9 @@ void virtio_blk_init(uint16_t io_base) {
     uint32_t host_features = virtio_blk_read_cfg(VIRTIO_PCI_HOST_FEATURES);
     kprintf("[Kernel] VirtIO-blk: host features=0x%08X\n", host_features);
 
-    /* Set guest features */
-    virtio_blk_write_cfg(VIRTIO_PCI_GUEST_FEATURES, host_features & 0xFFFFFFFF);
+    /* Legacy queue path: negotiate no optional features (this driver does
+     * not implement EVENT_IDX, INDIRECT_DESC or ANY_LAYOUT semantics). */
+    virtio_blk_write_cfg(VIRTIO_PCI_GUEST_FEATURES, 0);
 
     /* Read capacity (64-bit, little-endian), at config offset 0. */
     uint32_t cap_lo = virtio_blk_read_cfg(VIRTIO_PCI_CONFIG + VIRTIO_BLK_CFG_CAPACITY);
@@ -295,15 +300,15 @@ static int virtio_blk_submit(uint8_t type, uint64_t lba, uint8_t *user_buf, uint
     desc[head_idx].flags = VIRTQ_DESC_F_NEXT;
     desc[head_idx].next = next1;
 
-    /* Descriptor 1: data */
+    /* Descriptor 1: data (must also chain to the status descriptor) */
     desc[next1].addr = data_phys;
     desc[next1].len = (uint32_t)count * 512;
     if (type == VIRTIO_BLK_T_IN) {
         /* Device writes to buffer (read from device) */
-        desc[next1].flags = VIRTQ_DESC_F_WRITE;
+        desc[next1].flags = VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_WRITE;
     } else {
         /* Device reads from buffer (write to device) */
-        desc[next1].flags = 0;
+        desc[next1].flags = VIRTQ_DESC_F_NEXT;
     }
     desc[next1].next = next2;
 
@@ -327,7 +332,7 @@ static int virtio_blk_submit(uint8_t type, uint64_t lba, uint8_t *user_buf, uint
     /* Wait for completion */
     for (volatile int i = 0; i < 1000000; i++) {
         __asm__ volatile ("" ::: "memory");
-        if (used->idx != virtio_blk_used_idx) {
+        if (used->idx != (uint16_t)virtio_blk_used_idx) {
             virtio_blk_used_idx++;
             /* Ensure device writes are visible before reading status/data. */
             __asm__ volatile ("mfence" ::: "memory");

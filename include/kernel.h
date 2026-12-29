@@ -150,6 +150,13 @@ int pci_list(sys_pciinfo_t *out, int max);
 void acpi_init(uint64_t rsdp_phys);
 void nvme_detect(void);
 
+/* PCI helpers for NVMe discovery. Finds the first NVMe controller
+ * (class 0x01 subclass 0x08) and returns its first MMIO BAR in *bar0. */
+int pci_find_nvme(uint8_t *bus, uint8_t *slot, uint8_t *func, uint64_t *bar0);
+
+/* Set memory-space and bus-master enable bits in the PCI command register. */
+void pci_enable_bus_master(uint8_t bus, uint8_t slot, uint8_t func);
+
 /* PCI helpers for driver discovery */
 int pci_find_by_class(uint8_t classc, uint8_t subclass, uint8_t prog,
                       uint8_t *bus, uint8_t *slot, uint8_t *func,
@@ -287,6 +294,8 @@ int ata_flush_cache(blk_device_t *dev);
 void nvme_init(uint64_t mmio_base);
 int nvme_available(void);
 uint32_t nvme_get_ns_count(void);
+uint64_t nvme_get_ns_size(uint32_t nsid);
+uint32_t nvme_get_ns_sector_size(uint32_t nsid);
 int nvme_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count);
 int nvme_write_sectors(blk_device_t *dev, uint64_t lba, const uint8_t *buf, uint16_t count);
 int nvme_flush_cache(blk_device_t *dev);
@@ -344,6 +353,9 @@ uint16_t cfs_perms(const char *path);
 int cfs_access(const char *path, int mode);
 int cfs_access_parent(const char *path, int mode);
 int cfs_verify_integrity(void);
+/* Format a registered block device as an empty CFS filesystem. `device` may
+ * be "vda" or "/dev/vda". Returns SYS_MKFS_OK or a negative SYS_MKFS_E* code. */
+int cfs_format_device(const char *device);
 
 /* process capabilities */
 #define CAP_SYS_ADMIN (1u << 0)

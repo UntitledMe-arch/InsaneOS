@@ -96,6 +96,7 @@ static int blk_user_io(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
         return -1;
     const char *dname = devname;
     if (kstrncmp(dname, "/dev/", 5) == 0) dname += 5;
+    if (!dname[0]) return -1;
     int idx = blk_find(dname);
     if (idx < 0) return -1;
     blk_device_t *dev = blk_get(idx);
@@ -103,7 +104,8 @@ static int blk_user_io(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     if (a3 == 0 || a3 > 0xFFFF) return -1;
     uint16_t count = (uint16_t)a3;
     uint64_t sector_size = dev->sector_size;
-    if (!sector_size && dev->sector_size_shift < 63)
+    if (!sector_size && dev->sector_size_shift > 0 &&
+        dev->sector_size_shift < 32)
         sector_size = 1ULL << dev->sector_size_shift;
     if (!sector_size || count > (uint64_t)-1 / sector_size) return -1;
     uint64_t bytes = (uint64_t)count * sector_size;
@@ -453,6 +455,9 @@ uint64_t syscall_dispatch(void *void_frame) {
             out[n].port = dev->port;
             out[n].sector_size_shift = dev->sector_size_shift;
             out[n].sector_count = dev->sector_count;
+            out[n].is_partition = dev->is_partition ? 1 : 0;
+            out[n].part_start_lba = dev->is_partition
+                                    ? dev->part_start_lba : 0;
             n++;
         }
         f->rax = n;
@@ -466,6 +471,33 @@ uint64_t syscall_dispatch(void *void_frame) {
     case SYS_BLKWRITE:
         f->rax = blk_user_io(a1, a2, a3, a4, 1);
         break;
+
+    case SYS_BLKFLUSH: {
+        if (!proc_has_cap(CAP_SYS_RAWIO)) { f->rax = (uint64_t)-1; break; }
+        char devname[32];
+        if (copy_user_string(a1, devname, sizeof(devname)) != 0 ||
+            !devname[0]) {
+            f->rax = (uint64_t)-1;
+            break;
+        }
+        f->rax = (uint64_t)(long)blk_flush(devname);
+        break;
+    }
+
+    case SYS_MKFS: {
+        if (!proc_has_cap(CAP_SYS_RAWIO)) {
+            f->rax = (uint64_t)(long)SYS_MKFS_EINVAL;
+            break;
+        }
+        char devname[32];
+        if (copy_user_string(a1, devname, sizeof(devname)) != 0 ||
+            !devname[0]) {
+            f->rax = (uint64_t)(long)SYS_MKFS_EINVAL;
+            break;
+        }
+        f->rax = (uint64_t)(long)cfs_format_device(devname);
+        break;
+    }
 
     case SYS_RENAME: {
         char path2[SYS_PATH_MAX];

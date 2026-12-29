@@ -24,12 +24,14 @@ Supports AHCI (Serial ATA) host controllers found on most modern systems.
 
 ### NVMe SSD (`CONFIG_STORAGE_NVME`)
 Supports Non-Volatile Memory Express controllers.
-- Controller disable/enable sequence
-- Admin queue setup (ASQ/ACQ)
-- Namespace identification
-- Admin command submission/completion queues
-- Block read/write via NVMe commands
-- Registers as `nvme0n1`
+- Controller reset/enable in NVM command set mode with DSTRD-aware doorbells
+- Admin queue setup (ASQ/ACQ) and interrupt masking (polled driver)
+- Identify Controller, Active Namespace List and per-namespace Identify
+- Per-namespace LBA format, sector size and capacity handling
+- I/O completion/submission queue creation (qid 1)
+- Block read/write/flush via I/O queue with PRP chains and MDTS chunking
+- Registers each namespace as `nvme0n1`, `nvme0n2`, ...
+- GPT/MBR partition scanning and `/dev/` access through the block layer
 
 ### VirtIO Block (`CONFIG_STORAGE_VIRTIO_BLK`)
 Para-virtualized block device for KVM/QEMU.

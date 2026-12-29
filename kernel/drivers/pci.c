@@ -63,17 +63,60 @@ int pci_list(sys_pciinfo_t *out, int max) {
     return n;
 }
 
-void nvme_detect(void) {
-    int found = 0;
+/* Find the first NVMe controller (class 0x01 subclass 0x08). Prefers
+ * NVM Express prog IF 0x02, but accepts any prog IF as a fallback.
+ * Returns 1 and fills non-NULL outputs when a usable MMIO BAR0 is found.
+ * Returns 0 if no controller or BAR0 is absent, all-ones, or an I/O BAR. */
+int pci_find_nvme(uint8_t *bus, uint8_t *slot, uint8_t *func, uint64_t *bar0) {
+    int best = -1;
+    int fallback = -1;
+
     for (int i = 0; i < device_count; i++) {
-        if (devices[i].classc == 0x01 && devices[i].subclass == 0x08) {
-            /* NVMe controller */
-            found = 1;
-            kprintf("[Kernel] NVMe controller detected (bus %u slot %u func %u vendor %x device %x)\n",
-                devices[i].bus, devices[i].slot, devices[i].func, devices[i].vendor, devices[i].device);
+        if (devices[i].classc != 0x01 || devices[i].subclass != 0x08)
+            continue;
+        if (devices[i].prog == 0x02) {
+            best = i;
+            break;
         }
+        if (fallback < 0)
+            fallback = i;
     }
-    if (!found) {
+
+    int idx = (best >= 0) ? best : fallback;
+    if (idx < 0)
+        return 0;
+
+    const pci_dev_t *dev = &devices[idx];
+    uint32_t raw = pci_read32(dev->bus, dev->slot, dev->func, 0x10);
+    if (raw == 0 || raw == 0xFFFFFFFFu || (raw & 1u))
+        return 0;
+
+    uint64_t base = pci_read_bar(dev->bus, dev->slot, dev->func, 0);
+    if (base == 0 || base == 0xFFFFFFFFu)
+        return 0;
+
+    if (bus)  *bus  = dev->bus;
+    if (slot) *slot = dev->slot;
+    if (func) *func = dev->func;
+    if (bar0) *bar0 = base;
+    return 1;
+}
+
+/* Enable memory-space and bus-master DMA in the PCI command register.
+ * Upper 16 status bits are written as zero (RW1C, clears any pending status). */
+void pci_enable_bus_master(uint8_t bus, uint8_t slot, uint8_t func) {
+    uint32_t cmd = pci_read32(bus, slot, func, 0x04);
+    uint32_t value = (cmd & 0x0000FFFFu) | 0x0006u;
+    pci_write32(bus, slot, func, 0x04, value);
+}
+
+void nvme_detect(void) {
+    uint8_t bus = 0, slot = 0, func = 0;
+    uint64_t bar0 = 0;
+    if (pci_find_nvme(&bus, &slot, &func, &bar0)) {
+        kprintf("[Kernel] NVMe controller detected (bus %u slot %u func %u BAR0=0x%lX)\n",
+                bus, slot, func, (unsigned long)bar0);
+    } else {
         kprintf("[Kernel] NVMe: no controller detected\n");
     }
 }

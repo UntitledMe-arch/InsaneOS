@@ -59,8 +59,14 @@ ISH supports interactive line editing via PS/2 keyboard or serial console:
 
 | Command | Description |
 |---------|-------------|
-| `lsblk` | List block devices |
+| `lsblk` | List block devices and partitions |
+| `blkread <dev> <lba> [n]` | Dump raw sectors from a block device |
+| `blkwrite <dev> <lba> <hex>` | Write hex bytes to one sector |
+| `blkflush <dev>` | Flush a block device's write cache |
+| `mkfs.cfs <dev>` | Format a block device as an empty CFS filesystem |
 | `mount <dev> [dir]` | Mount a block device |
+
+`mkfs.cfs` writes an empty CFS superblock and entry table to the device.
 
 `mount` without arguments shows current mounts. With arguments, it reads the
 device's first sector(s) and writes them as a file at the mount point.

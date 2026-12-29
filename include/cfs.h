@@ -32,4 +32,13 @@ typedef struct {
     uint32_t checksum;       /* simple FNV-1a of data */
 } __attribute__((packed)) cfs_disk_entry_t;
 
+/* Standard on-disk layout shared by the host mkcfs builder and the kernel
+ * mkfs implementation: superblock at byte 0, the fixed-size entry table at
+ * CFS_TABLE_OFFSET, and file data starting at CFS_DATA_OFFSET. */
+#define CFS_SUPER_SIZE   ((uint32_t)sizeof(cfs_super_t))
+#define CFS_ENTRY_SIZE   ((uint32_t)sizeof(cfs_disk_entry_t))
+#define CFS_TABLE_OFFSET CFS_SUPER_SIZE
+#define CFS_DATA_OFFSET  (CFS_TABLE_OFFSET + (CFS_ENTRY_SIZE * CFS_MAX_FILES))
+#define CFS_MIN_DEVICE_SIZE CFS_DATA_OFFSET
+
 #endif

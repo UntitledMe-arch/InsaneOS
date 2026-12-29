@@ -17,22 +17,6 @@ static int ahci_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
 }
 #endif
 
-#ifdef CONFIG_STORAGE_NVME
-static int nvme_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
-                        uint64_t bar, uint16_t vendor, uint16_t device,
-                        void *ctx) {
-    (void)bus; (void)slot; (void)func; (void)vendor;
-    (void)device; (void)ctx;
-    /* Skip BAR 0 (likely I/O port BAR) */
-    if (bar == 0)
-        return 0;
-    kprintf("[Kernel] NVMe: BAR=0x%lX\n", (unsigned long)bar);
-    nvme_init(bar);
-    nvme_register_devices();
-    return nvme_available() ? 1 : 0;
-}
-#endif
-
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
 static int virtio_blk_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
                               uint64_t bar, uint16_t vendor, uint16_t device,
@@ -185,7 +169,20 @@ static void stage1(const boot_info_t *bi) {
     pci_for_each_bar(0x01, 0x06, 0x01, ahci_init_cb, NULL);
 #endif
 #ifdef CONFIG_STORAGE_NVME
-    pci_for_each_bar(0x01, 0x08, 0xFF, nvme_init_cb, NULL);
+    {
+        uint8_t bus = 0, slot = 0, func = 0;
+        uint64_t bar0 = 0;
+        if (pci_find_nvme(&bus, &slot, &func, &bar0)) {
+            pci_enable_bus_master(bus, slot, func);
+            kprintf("[Kernel] NVMe: controller bus %u slot %u func %u BAR0=0x%lX\n",
+                    bus, slot, func, (unsigned long)bar0);
+            nvme_init(bar0);
+            if (nvme_available())
+                nvme_register_devices();
+        } else {
+            kprintf("[Kernel] NVMe: no controller found\n");
+        }
+    }
 #endif
 #ifdef CONFIG_STORAGE_VIRTIO_BLK
     pci_for_each_vendor(0x1AF4, virtio_blk_init_cb, NULL);
@@ -195,11 +192,7 @@ static void stage1(const boot_info_t *bi) {
 #endif
 
     /* Scan whole-disk devices for MBR/GPT partitions and register them. */
-    for (int i = 0; i < blk_count(); i++) {
-        blk_device_t *bd = blk_get(i);
-        if (bd && !bd->is_partition)
-            blk_scan_partitions(bd);
-    }
+    blk_scan_all_partitions();
 #ifdef CONFIG_AUDIO_AC97
     ac97_init();
 #endif

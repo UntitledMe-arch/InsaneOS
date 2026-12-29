@@ -7,7 +7,7 @@
 
 ## Disk
 - VirtIO Disks: Working, verified in QEMU
-- NVME Disks: Controller detected, tested in QEMU
+- NVME Disks: Working, verified in QEMU (read/write/flush, GPT partitions, namespace discovery)
 - SATA (AHCI): Controller found, ports enumerated, devices detected (disk I/O not yet tested)
 - ATA/IDE: Not working 
 - SD/MMC: ???

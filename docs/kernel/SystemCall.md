@@ -37,5 +37,16 @@ InsaneOS uses a custom x86_64 system call interface through `int 0x80`.
 | 26 | SYS_TIME | Get system time |
 | 27 | SYS_RENAME | Rename a file or directory |
 | 28 | SYS_PCI | Retrieve PCI device information |
+| 29 | SYS_BLKINFO | List block devices |
+| 30 | SYS_BLKREAD | Read sectors from a block device |
+| 31 | SYS_BLKWRITE | Write sectors to a block device |
+| 32 | SYS_SETUID | Set current user ID |
+| 33 | SYS_CAPSET | Set current process capabilities |
+| 34 | SYS_GETUID | Get current user ID |
+| 35 | SYS_GETCAPS | Get current process capabilities |
+| 36 | SYS_BLKFLUSH | Flush a block device |
+| 37 | SYS_MKFS | Format a block device as CFS |
+
+`SYS_MKFS` takes the block device name (`"vda"` or `"/dev/vda"`) in `RDI` and formats the device as an empty CFS filesystem. It requires the `CAP_SYS_RAWIO` capability. It returns `SYS_MKFS_OK` (0) on success, or a negative error code (`SYS_MKFS_EINVAL`, `SYS_MKFS_ENODEV`, `SYS_MKFS_ENOSPC`, `SYS_MKFS_EIO`, `SYS_MKFS_ENOMEM`).
 
 This interface is specific to InsaneOS and is not Linux-compatible.

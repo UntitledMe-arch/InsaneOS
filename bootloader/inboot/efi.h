@@ -22,6 +22,7 @@ typedef UINTN EFI_STATUS;
 typedef void *EFI_HANDLE;
 typedef void *EFI_EVENT;
 /* UEFI firmware interfaces use the Microsoft x64 calling convention. */
+/* Microsoft is bad. */
 #define EFIAPI __attribute__((ms_abi))
 typedef uint64_t EFI_PHYSICAL_ADDRESS;
 typedef uint64_t EFI_VIRTUAL_ADDRESS;
@@ -201,6 +202,7 @@ struct _EFI_GRAPHICS_OUTPUT_PROTOCOL {
 };
 
 /* File protocols */
+/* ^ We know */
 typedef struct _EFI_FILE_PROTOCOL EFI_FILE_PROTOCOL;
 typedef struct _EFI_SIMPLE_FILE_SYSTEM_PROTOCOL EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;
 
