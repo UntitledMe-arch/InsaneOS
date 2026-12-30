@@ -535,7 +535,8 @@ static void cmd_help(void) {
         "  history     - show command history\n"
         "  ps          - list processes\n"
         "  free        - show memory usage\n"
-        "  mount       - show mounts (block filesystems unsupported)\n"
+        "  mount       - show mounted filesystems\n"
+        "  mount <dev> <dir> - mount a CFS filesystem from a block device\n"
         "  uptime      - time since boot\n"
         "  date        - show RTC date and time\n"
         "  sleep <s>   - wait for seconds\n"
@@ -1084,7 +1085,7 @@ static void cmd_free(void) {
     if (n > 0) { buf[n] = 0; out(buf); }
 }
 static void cmd_mount(const char *arg) {
-    char dev[LINE_MAX], target[LINE_MAX];
+    char dev[LINE_MAX], target[LINE_MAX], extra[LINE_MAX];
     const char *p = arg;
     if (!next_tok(&p, dev, sizeof(dev))) {
         /* No arguments: show current mounts */
@@ -1094,11 +1095,15 @@ static void cmd_mount(const char *arg) {
         return;
     }
     if (!next_tok(&p, target, sizeof(target))) {
-        err("mount: missing mount point\n");
+        err("mount: usage: mount <dev> <dir>\n");
+        return;
+    }
+    if (next_tok(&p, extra, sizeof(extra))) {
+        err("mount: usage: mount <dev> <dir>\n");
         return;
     }
 
-    /* Resolve device path: allow /dev/sda or just sda */
+    /* Resolve device path: allow /dev/vda or just vda */
     const char *devpath = dev;
     if (starts(dev, "/dev/")) devpath = dev + 5;
     else if (streq(dev, "/dev")) devpath = "";
@@ -1125,8 +1130,42 @@ static void cmd_mount(const char *arg) {
         return;
     }
 
-    /* InsaneOS has no block-device filesystem driver; never fake a mount. */
-    err("mount: unsupported filesystem on /dev/"); err(devpath); err("\n");
+    long r = sys2(SYS_MOUNT, (long)devpath, (long)mntpath);
+    if (r == SYS_MOUNT_OK) {
+        out("mounted /dev/"); out(devpath); out(" at "); out(mntpath); out("\n");
+        return;
+    }
+    err("mount: ");
+    switch (r) {
+        case SYS_MOUNT_EINVAL:
+            err("invalid or unsupported filesystem");
+            break;
+        case SYS_MOUNT_ENODEV:
+            err("unknown device: "); err(dev);
+            break;
+        case SYS_MOUNT_EIO:
+            err("I/O error or invalid CFS filesystem on /dev/"); err(devpath);
+            break;
+        case SYS_MOUNT_ENOENT:
+            err("mount point does not exist: "); err(target);
+            break;
+        case SYS_MOUNT_ENOTDIR:
+            err("not a directory: "); err(target);
+            break;
+        case SYS_MOUNT_EEXIST:
+            err("already mounted: "); err(target);
+            break;
+        case SYS_MOUNT_ENOMEM:
+            err("out of memory or mount table full");
+            break;
+        case SYS_MOUNT_EBUSY:
+            err("mount point not empty or nested mount: "); err(target);
+            break;
+        default:
+            err("failed (code "); errnum(r < 0 ? -r : r); err(")");
+            break;
+    }
+    err("\n");
 }
 
 static void cmd_uptime(void) {

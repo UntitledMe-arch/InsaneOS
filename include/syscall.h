@@ -46,6 +46,7 @@
 #define SYS_GETCAPS     35
 #define SYS_BLKFLUSH    36
 #define SYS_MKFS        37
+#define SYS_MOUNT       38
 
 /* SYS_MKFS: a1 = block device name ("vda" or "/dev/vda"). Formats the
  * device as an empty CFS filesystem. Requires CAP_SYS_RAWIO.
@@ -56,6 +57,21 @@
 #define SYS_MKFS_ENOSPC  (-3) /* device too small for CFS metadata */
 #define SYS_MKFS_EIO     (-4) /* write or flush failed */
 #define SYS_MKFS_ENOMEM  (-5) /* temporary DMA buffer allocation failed */
+
+/* SYS_MOUNT: a1 = block device name ("vda" or "/dev/vda"), a2 = existing
+ * directory inside the CFS namespace (e.g. "/mnt" or "/ram/mnt"). Mounts the
+ * CFS filesystem on the block device at that directory. Requires
+ * CAP_SYS_ADMIN. Returns SYS_MOUNT_OK (0) or one of the negative codes below.
+ * The shell resolves user paths against /ram, so "/mnt" maps to "/ram/mnt". */
+#define SYS_MOUNT_OK      0
+#define SYS_MOUNT_EINVAL  (-1) /* invalid arguments or unsupported filesystem */
+#define SYS_MOUNT_ENODEV  (-2) /* block device not found */
+#define SYS_MOUNT_EIO     (-3) /* disk I/O or filesystem validation failed */
+#define SYS_MOUNT_ENOENT  (-4) /* mount point does not exist */
+#define SYS_MOUNT_ENOTDIR (-5) /* mount point is not a directory */
+#define SYS_MOUNT_EEXIST  (-6) /* mount point is already a mount */
+#define SYS_MOUNT_ENOMEM  (-7) /* kernel mount table/full */
+#define SYS_MOUNT_EBUSY   (-8) /* mount point is not empty or nested mount */
 
 /* SYS_SPAWN flags (second argument). Without SPAWN_INHERIT_CREDS the child
  * runs unprivileged (no capabilities, nobody uid when the parent is root). */

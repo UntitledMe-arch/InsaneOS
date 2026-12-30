@@ -17,3 +17,4 @@ release.sh
 /scripts/menuconfig/aclocal.m4
 /scripts/menuconfig/config.log
 /scripts/menuconfig/config.status
+/page

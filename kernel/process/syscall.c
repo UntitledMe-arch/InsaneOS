@@ -339,11 +339,14 @@ uint64_t syscall_dispatch(void *void_frame) {
     case SYS_MOUNTINFO: {
         if (a2 == 0) { f->rax = 0; break; }
         if (!user_range_ok(a1, a2, 1)) { f->rax = (uint64_t)-1; break; }
-        const char text[] = "cfs on /ram type cfs (rw)\n";
+        char info[1024];
+        int r = cfs_mountinfo(info, sizeof(info));
+        if (r < 0) { f->rax = (uint64_t)-1; break; }
+        size_t n = (size_t)r;
+        if (n >= sizeof(info)) n = sizeof(info) - 1;
         size_t max = (size_t)a2 - 1;
-        size_t n = sizeof(text) - 1;
         if (n > max) n = max;
-        kmemcpy((void*)(uintptr_t)a1, text, n);
+        kmemcpy((void*)(uintptr_t)a1, info, n);
         ((char*)(uintptr_t)a1)[n] = 0;
         f->rax = n;
         break;
@@ -496,6 +499,26 @@ uint64_t syscall_dispatch(void *void_frame) {
             break;
         }
         f->rax = (uint64_t)(long)cfs_format_device(devname);
+        break;
+    }
+
+    case SYS_MOUNT: {
+        if (!proc_has_cap(CAP_SYS_ADMIN)) {
+            f->rax = (uint64_t)(long)SYS_MOUNT_EINVAL;
+            break;
+        }
+        char devname[64];
+        if (copy_user_string(a1, devname, sizeof(devname)) != 0 ||
+            !devname[0]) {
+            f->rax = (uint64_t)(long)SYS_MOUNT_EINVAL;
+            break;
+        }
+        if (get_path(a2, path, sizeof(path)) != 0) {
+            f->rax = (uint64_t)(long)SYS_MOUNT_EINVAL;
+            break;
+        }
+        int r = cfs_mount_device(devname, path);
+        f->rax = (uint64_t)(long)r;
         break;
     }
 

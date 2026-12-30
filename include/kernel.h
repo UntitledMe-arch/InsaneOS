@@ -357,6 +357,18 @@ int cfs_verify_integrity(void);
  * be "vda" or "/dev/vda". Returns SYS_MKFS_OK or a negative SYS_MKFS_E* code. */
 int cfs_format_device(const char *device);
 
+/* Mount the CFS filesystem stored on a registered block device at an existing
+ * directory in the CFS namespace. `device` may be "vda" or "/dev/vda";
+ * `mountpoint` may be "/mnt" or "/ram/mnt". Files/directories created or
+ * written under the mount point are persisted to the block device. Returns
+ * SYS_MOUNT_OK or a negative SYS_MOUNT_E* code. */
+int cfs_mount_device(const char *device, const char *mountpoint);
+
+/* Render mounted filesystems as newline-terminated text ("cfs on ...") into
+ * `buf`, NUL-terminated. Returns the number of bytes written excluding the NUL
+ * (clamped to cap), or -1 on error. */
+int cfs_mountinfo(char *buf, size_t cap);
+
 /* process capabilities */
 #define CAP_SYS_ADMIN (1u << 0)
 #define CAP_SYS_BOOT  (1u << 1)

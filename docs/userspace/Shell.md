@@ -64,17 +64,22 @@ ISH supports interactive line editing via PS/2 keyboard or serial console:
 | `blkwrite <dev> <lba> <hex>` | Write hex bytes to one sector |
 | `blkflush <dev>` | Flush a block device's write cache |
 | `mkfs.cfs <dev>` | Format a block device as an empty CFS filesystem |
-| `mount <dev> [dir]` | Mount a block device |
+| `mount <dev> <dir>` | Mount a CFS filesystem from a block device at an existing directory |
+| `mount` | List current mounts |
 
 `mkfs.cfs` writes an empty CFS superblock and entry table to the device.
 
-`mount` without arguments shows current mounts. With arguments, it reads the
-device's first sector(s) and writes them as a file at the mount point.
+`mount` without arguments lists current mounts. With arguments, it mounts the
+CFS filesystem on the block device at an existing directory. File operations
+under the mount point persist to the block device.
 
 Example:
 ```
-mount vda /mnt
-cat /mnt/vda
+mkfs.cfs /dev/vda
+mkdir /mnt
+mount /dev/vda /mnt
+echo hello > /mnt/hello.txt
+cat /mnt/hello.txt
 ```
 
 ### System Information
@@ -146,7 +151,8 @@ navigate. Consecutive duplicate commands are not stored.
 ## Limitations
 
 - All filesystem access goes through CFS (`/ram`)
-- Block devices are exposed as files at mount points
+- Mounted CFS block devices appear under the `/ram` namespace; root `/ram`
+  writes are an in-memory overlay unless they are on a mounted disk
 - No networking stack in userspace
 - No multi-user support
 - Command history is volatile (lost on reboot)

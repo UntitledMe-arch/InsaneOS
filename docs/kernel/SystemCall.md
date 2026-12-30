@@ -46,7 +46,12 @@ InsaneOS uses a custom x86_64 system call interface through `int 0x80`.
 | 35 | SYS_GETCAPS | Get current process capabilities |
 | 36 | SYS_BLKFLUSH | Flush a block device |
 | 37 | SYS_MKFS | Format a block device as CFS |
+| 38 | SYS_MOUNT | Mount a CFS block device at a directory |
 
 `SYS_MKFS` takes the block device name (`"vda"` or `"/dev/vda"`) in `RDI` and formats the device as an empty CFS filesystem. It requires the `CAP_SYS_RAWIO` capability. It returns `SYS_MKFS_OK` (0) on success, or a negative error code (`SYS_MKFS_EINVAL`, `SYS_MKFS_ENODEV`, `SYS_MKFS_ENOSPC`, `SYS_MKFS_EIO`, `SYS_MKFS_ENOMEM`).
+
+`SYS_MOUNT` takes the block device name (`"vda"` or `"/dev/vda"`) in `RDI` and an existing mount-point directory in the CFS namespace in `RSI` (e.g. `"/mnt"` or `"/ram/mnt"`; the shell resolves user paths against `/ram`, so `"/mnt"` maps to `"/ram/mnt"`). It mounts the CFS filesystem stored on the block device at that directory. It requires the `CAP_SYS_ADMIN` capability. It returns `SYS_MOUNT_OK` (0) on success, or a negative error code: `SYS_MOUNT_EINVAL` (invalid arguments or unsupported filesystem), `SYS_MOUNT_ENODEV` (block device not found), `SYS_MOUNT_EIO` (disk I/O or filesystem validation failed), `SYS_MOUNT_ENOENT` (mount point does not exist), `SYS_MOUNT_ENOTDIR` (mount point is not a directory), `SYS_MOUNT_EEXIST` (mount point is already a mount), `SYS_MOUNT_ENOMEM` (kernel mount table full), or `SYS_MOUNT_EBUSY` (mount point is not empty or nested mount).
+
+`SYS_MOUNTINFO` lists the root CFS filesystem plus any mounted block-device filesystems, one `"cfs on <mountpoint> type cfs (rw)\n"` line per mount.
 
 This interface is specific to InsaneOS and is not Linux-compatible.
