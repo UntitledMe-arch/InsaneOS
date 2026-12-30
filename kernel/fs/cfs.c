@@ -695,8 +695,6 @@ int cfs_mount_device(const char *device, const char *mp_arg) {
     mounts[mid].used = 1;
     mounts[mid].is_disk = 1;
     kmemcpy(g_tables[mid], g_mount_tbl, sizeof(g_mount_tbl));
-    kprintf("[FS] CFS: mounted %s at %s\n", mounts[mid].devname,
-            mounts[mid].mountpoint);
     return SYS_MOUNT_OK;
 }
 
@@ -1344,7 +1342,5 @@ int cfs_format_device(const char *device) {
     (void)blk_flush(dev->name);
     blk_dma_free(&dma);
 
-    kprintf("[FS] CFS: formatted %s (%u-byte sectors, %llu bytes)\n",
-            dev->name, sector_size, (unsigned long long)total_bytes);
     return SYS_MKFS_OK;
 }

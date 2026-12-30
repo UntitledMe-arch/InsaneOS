@@ -361,8 +361,6 @@ static int virtio_blk_submit(uint8_t type, uint64_t lba, uint8_t *user_buf, uint
 
 int virtio_blk_read_sectors(blk_device_t *dev, uint64_t lba, uint8_t *buf, uint16_t count) {
     (void)dev;
-    kprintf("[Kernel] VirtIO-blk: read_sectors lba=%llu count=%u buf=%p\n",
-            lba, count, (void*)buf);
     return virtio_blk_submit(VIRTIO_BLK_T_IN, lba, buf, count, 0);
 }
 

@@ -273,5 +273,6 @@ void kmain(boot_info_t *bi) {
     stage2(bi);
 
     /* Unreachable. */
+    /* ^^^ That comment has aura tho... ok im gonna shut up */
     halt_forever();
 }
