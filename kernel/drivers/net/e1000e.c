@@ -110,7 +110,7 @@ void e1000e_init(uint64_t mmio_base, uint16_t vendor, uint16_t device) {
      * Full initialization requires MMIO/I/O port access which is not
      * yet implemented. */
     e1000e_ready = 1;
-    kprintf("[Kernel] e1000e: Intel Gigabit detected (dev 0x%04x)\n", device);
+    kprintf("[Kernel] e1000e: Intel Gigabit detected\n");
 }
 
 int e1000e_available(void) { return e1000e_ready; }

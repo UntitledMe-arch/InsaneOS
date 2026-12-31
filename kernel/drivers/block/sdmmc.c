@@ -58,7 +58,7 @@ void sdmmc_init(void) {
     sdmmc_blk_dev.ops = &sdmmc_ops;
 
     blk_register(&sdmmc_blk_dev);
-    kprintf("[Kernel] SDMMC: initialized (capacity=%u sectors)\n", sdmmc_capacity);
+    kprintf("[Kernel] SDMMC: initialized\n");
 }
 
 int sdmmc_available(void) { return sdmmc_ready; }

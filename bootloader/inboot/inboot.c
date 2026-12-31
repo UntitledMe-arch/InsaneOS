@@ -43,13 +43,6 @@ static void eprint_hex(uint64_t v) {
     while(v){ tmp[i++]=d[v&0xf]; v>>=4; }
     eprint("0x"); while(i--){ char s[2]={tmp[i],0}; eprint(s);}    
 }
-static void eprint_num(uint64_t v) {
-    char tmp[21]; int i = 0;
-    if (v == 0) { eprint("0"); return; }
-    while (v) { tmp[i++] = (char)('0' + (v % 10)); v /= 10; }
-    while (i--) { char s[2] = { tmp[i], 0 }; eprint(s); }
-}
-
 static void fatal(const char *msg) {
     eprint("inboot: error: "); eprint(msg); eprint("\r\n");
     if (BS) BS->Stall(5000000);
@@ -73,21 +66,10 @@ static void mask_info(uint32_t mask, uint32_t *size, uint32_t *shift) {
     *size = n; *shift = s;
 }
 
-static const char *pixel_format_name(EFI_GRAPHICS_PIXEL_FORMAT f) {
-    switch (f) {
-    case PixelRedGreenBlueReserved8BitPerColor: return "RGBX";
-    case PixelBlueGreenRedReserved8BitPerColor: return "BGRX";
-    case PixelBitMask: return "BITMASK";
-    case PixelBltOnly: return "BLT_ONLY";
-    default: return "UNKNOWN";
-    }
-}
-
 /* Locate GOP via LocateProtocol, falling back to handle enumeration. */
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *locate_gop(void) {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
     EFI_STATUS st = BS->LocateProtocol(&gEfiGraphicsOutputProtocolGuid, NULL, (void**)&gop);
-    eprint("inboot: LocateProtocol(GOP) status="); eprint_hex(st); eprint("\r\n");
     if (!EFI_ERROR(st) && gop) return gop;
 
     EFI_HANDLE *handles = NULL;
@@ -95,15 +77,11 @@ static EFI_GRAPHICS_OUTPUT_PROTOCOL *locate_gop(void) {
     EFI_STATUS st2 = BS->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL,
                                            &gEfiGraphicsOutputProtocolGuid,
                                            NULL, &count, &handles);
-    eprint("inboot: LocateHandleBuffer(GOP) status="); eprint_hex(st2);
-    eprint(" handles="); eprint_num(count); eprint("\r\n");
     if (EFI_ERROR(st2) || !handles) return NULL;
 
     for (UINTN i = 0; i < count && !gop; i++) {
         EFI_GRAPHICS_OUTPUT_PROTOCOL *cand = NULL;
         EFI_STATUS st3 = BS->HandleProtocol(handles[i], &gEfiGraphicsOutputProtocolGuid, (void**)&cand);
-        eprint("inboot: HandleProtocol(GOP) handle="); eprint_num(i);
-        eprint(" status="); eprint_hex(st3); eprint("\r\n");
         if (!EFI_ERROR(st3) && cand) gop = cand;
     }
     BS->FreePool(handles);
@@ -118,15 +96,6 @@ static void init_framebuffer(boot_info_t *bi) {
     if (!gop->Mode->Info) { warn("GOP Mode->Info is NULL, continuing without framebuffer"); return; }
 
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = gop->Mode->Info;
-    eprint("inboot: GOP mode="); eprint_num(gop->Mode->Mode);
-    eprint(" max="); eprint_num(gop->Mode->MaxMode);
-    eprint(" framebuffer base="); eprint_hex(gop->Mode->FrameBufferBase);
-    eprint(" size="); eprint_hex(gop->Mode->FrameBufferSize);
-    eprint(" resolution="); eprint_num(info->HorizontalResolution);
-    eprint("x"); eprint_num(info->VerticalResolution);
-    eprint(" ppsl="); eprint_num(info->PixelsPerScanLine);
-    eprint(" format="); eprint_num(info->PixelFormat);
-    eprint(" ("); eprint(pixel_format_name(info->PixelFormat)); eprint(")\r\n");
 
     if (!gop->Mode->FrameBufferBase || !gop->Mode->FrameBufferSize ||
         !info->HorizontalResolution || !info->VerticalResolution ||
@@ -166,8 +135,6 @@ static void init_framebuffer(boot_info_t *bi) {
     bi->fb.red_mask_size = rsize;   bi->fb.red_mask_shift = rshift;
     bi->fb.green_mask_size = gsize; bi->fb.green_mask_shift = gshift;
     bi->fb.blue_mask_size = bsize;  bi->fb.blue_mask_shift = bshift;
-    eprint("inboot: framebuffer accepted: R="); eprint_hex(red);
-    eprint(" G="); eprint_hex(green); eprint(" B="); eprint_hex(blue); eprint("\r\n");
 }
 
 static EFI_FILE_PROTOCOL *open_root(void) {

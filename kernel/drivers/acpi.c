@@ -45,31 +45,14 @@ void acpi_init(uint64_t rsdp_phys) {
         kprintf("[Kernel] ACPI: RSDP checksum invalid\n");
         return;
     }
-    char oem[7] = {0};
-    kmemcpy(oem, rsdp->oem, 6);
-    kprintf("[Kernel] ACPI: RSDP found (rev %u, OEM %s)\n", rsdp->revision, oem);
-
     uint64_t sdt_phys = 0;
-    int use_xsdt = 0;
-    if (rsdp->revision >= 2 && rsdp->xsdt_addr) {
+    if (rsdp->revision >= 2 && rsdp->xsdt_addr)
         sdt_phys = rsdp->xsdt_addr;
-        use_xsdt = 1;
-    } else {
+    else
         sdt_phys = rsdp->rsdt_addr;
-    }
     acpi_sdt_hdr_t *sdt = (acpi_sdt_hdr_t*)phys_to_hhdm(sdt_phys);
     if (!acpi_checksum(sdt, sdt->length)) {
         kprintf("[Kernel] ACPI: root SDT checksum invalid\n");
         return;
-    }
-    uint32_t entries = (sdt->length - sizeof(acpi_sdt_hdr_t)) / (use_xsdt ? 8 : 4);
-    kprintf("[Kernel] ACPI: %s with %u entries\n", use_xsdt ? "XSDT" : "RSDT", entries);
-
-    uint8_t *ptr = (uint8_t*)sdt + sizeof(acpi_sdt_hdr_t);
-    for (uint32_t i = 0; i < entries; i++) {
-        uint64_t entry_phys = use_xsdt ? ((uint64_t*)ptr)[i] : ((uint32_t*)ptr)[i];
-        acpi_sdt_hdr_t *hdr = (acpi_sdt_hdr_t*)phys_to_hhdm(entry_phys);
-        char sig[5]; kmemcpy(sig, hdr->signature, 4); sig[4]=0;
-        kprintf("[Kernel] ACPI: table %s (%u bytes)\n", sig, hdr->length);
     }
 }

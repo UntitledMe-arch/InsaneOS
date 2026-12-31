@@ -30,13 +30,6 @@ static void errout(const char *s) {
     long n = 0; while (s[n]) n++;
     sys3(SYS_WRITE, STDERR_FD, (long)s, n);
 }
-static void errout_num(int v) {
-    char tmp[16]; int i = 0;
-    if (!v) tmp[i++] = '0';
-    while (v && i < 15) { tmp[i++] = '0' + (v % 10); v /= 10; }
-    while (i) { char one[2] = { tmp[--i], 0 }; errout(one); }
-}
-
 static int starts(const char *s, const char *p) {
     while (*p) { if (*s != *p) return 0; s++; p++; }
     return 1;
@@ -49,7 +42,7 @@ static int equals_n(const char *s, int len, const char *p) {
 
 static int start_services(const char *text) {
     char name[64];
-    int have_section = 0, enabled = 0, started = 0, failed = 0;
+    int have_section = 0, enabled = 0, failed = 0;
     name[0] = 0;
 
     const char *p = text;
@@ -66,9 +59,7 @@ static int start_services(const char *text) {
             /* A new section starts: launch the previous one first. */
             if (have_section && enabled && name[0]) {
                 int r = (int)sys2(SYS_SERVICE, (long)name, SYS_SERVICE_START);
-                if (r == 0) {
-                    started++;
-                } else {
+                if (r != 0) {
                     failed++;
                     errout("Warning: service failed: ");
                     errout(name);
@@ -104,19 +95,14 @@ static int start_services(const char *text) {
 
     if (have_section && enabled && name[0]) {
         int r = (int)sys2(SYS_SERVICE, (long)name, SYS_SERVICE_START);
-        if (r == 0) started++;
-        else {
+        if (r != 0) {
             failed++;
             errout("Warning: service failed: ");
             errout(name);
             errout("\n");
         }
     }
-    errout("[Init] Services started: ");
-    errout_num(started);
-    errout(", failed: ");
-    errout_num(failed);
-    errout("\n");
+    if (!failed) out("[Init] Services started.\n");
     return failed;
 }
 

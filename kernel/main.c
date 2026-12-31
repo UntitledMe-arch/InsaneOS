@@ -82,8 +82,6 @@ static int rtl8111_init_cb(uint8_t bus, uint8_t slot, uint8_t func,
 static void stage1(const boot_info_t *bi) {
     kprintf("[InsaneOS] Entering the kernel stage\n");
     kprintf("[Kernel] Entering stage 1 of kernel.\n");
-    kprintf("[Kernel] Loading kernel at LMA: 0x%lX, VMA: 0x%lX\n",
-            (unsigned long)KERNEL_LMA, (unsigned long)KERNEL_VMA);
 
     kprintf("[Kernel] Initializing GDT and IDT...\n");
     gdt_init();
@@ -174,8 +172,6 @@ static void stage1(const boot_info_t *bi) {
         uint64_t bar0 = 0;
         if (pci_find_nvme(&bus, &slot, &func, &bar0)) {
             pci_enable_bus_master(bus, slot, func);
-            kprintf("[Kernel] NVMe: controller bus %u slot %u func %u BAR0=0x%lX\n",
-                    bus, slot, func, (unsigned long)bar0);
             nvme_init(bar0);
             if (nvme_available())
                 nvme_register_devices();

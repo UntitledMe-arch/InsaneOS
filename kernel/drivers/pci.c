@@ -111,14 +111,8 @@ void pci_enable_bus_master(uint8_t bus, uint8_t slot, uint8_t func) {
 }
 
 void nvme_detect(void) {
-    uint8_t bus = 0, slot = 0, func = 0;
-    uint64_t bar0 = 0;
-    if (pci_find_nvme(&bus, &slot, &func, &bar0)) {
-        kprintf("[Kernel] NVMe controller detected (bus %u slot %u func %u BAR0=0x%lX)\n",
-                bus, slot, func, (unsigned long)bar0);
-    } else {
+    if (!pci_find_nvme(NULL, NULL, NULL, NULL))
         kprintf("[Kernel] NVMe: no controller detected\n");
-    }
 }
 
 /* Find the first PCI device matching class/subclass/prog.
@@ -207,9 +201,6 @@ void pci_for_each_bar(uint8_t classc, uint8_t subclass, uint8_t prog,
                                             devices[i].slot,
                                             devices[i].func, b);
                 if (bar && bar != 0xFFFFFFFF) {
-                    kprintf("[Kernel] PCI: bus=%u slot=%u func=%u BAR%d=0x%lX\n",
-                            devices[i].bus, devices[i].slot, devices[i].func,
-                            b, (unsigned long)bar);
                     int stop = cb(devices[i].bus, devices[i].slot,
                                   devices[i].func, bar,
                                   devices[i].vendor, devices[i].device,

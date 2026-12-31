@@ -74,10 +74,6 @@ static int xhci_probe(uint64_t mmio_base) {
 
     xhci_hci_version = xhci_read16(XHCI_HCIVERSION);
 
-    kprintf("[Kernel] xHCI: version %u.%u, %u ports, %u slots\n",
-            (xhci_hci_version >> 8) & 0xFF, xhci_hci_version & 0xFF,
-            xhci_max_ports, xhci_max_slots);
-
     return 0;
 }
 
@@ -90,14 +86,11 @@ static int xhci_scan_ports(void) {
     int present = 0;
     for (uint8_t p = 0; p < xhci_max_ports && p < XHCI_MAX_PORTS; p++) {
         uint32_t portsts = xhci_read32(port_base + p * 4);
-        uint32_t pls = (portsts >> 0) & 0xF; /* Port Link State */
         uint32_t ccs = (portsts >> 31) & 0x1; /* Current Connect Status */
 
         if (ccs) {
             xhci_port_state[p] = 1; /* device present */
             present++;
-            kprintf("[Kernel] xHCI: port %u: device present (PLS=%u)\n",
-                    p, pls);
         } else {
             xhci_port_state[p] = 0;
         }
@@ -130,11 +123,10 @@ void xhci_init(uint64_t mmio_base, uint16_t vendor, uint16_t device) {
                  XHCI_CMD_RUN | XHCI_CMD_INTE);
 
     /* Scan ports for devices */
-    int present = xhci_scan_ports();
+    (void)xhci_scan_ports();
 
     xhci_ready = 1;
-    kprintf("[Kernel] xHCI: initialized (vendor 0x%04x device 0x%04x, %u device(s))\n",
-            xhci_vendor, xhci_device, present);
+    kprintf("[Kernel] xHCI: initialized\n");
 }
 
 int xhci_available(void) { return xhci_ready; }

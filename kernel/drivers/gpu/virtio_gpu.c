@@ -76,8 +76,7 @@ void vgpu_init(uint16_t io_base) {
     vgpu_fb_addr = 0xC0000000; /* assumed framebuffer address */
 
     vgpu_ready = 1;
-    kprintf("[Kernel] VirtIO-GPU: initialized %ux%u\n",
-            vgpu_width, vgpu_height);
+    kprintf("[Kernel] VirtIO-GPU: initialized\n");
 }
 
 int vgpu_available(void) { return vgpu_ready; }

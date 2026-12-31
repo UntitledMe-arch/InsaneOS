@@ -43,7 +43,7 @@ static int svc_keyboard(void) {
 static int svc_logger(void) {
     size_t n = klog_boot_length();
     if (!n) return -1;
-    kprintf_serial("logger: %u bytes retained\n", (unsigned)n);
+    kprintf_serial("logger: initialized\n");
     return 0;
 }
 
@@ -115,7 +115,7 @@ static int svc_health(void) {
 static int svc_scheduler(void) {
     int n = proc_list(NULL, 0);
     if (n < 1) return -1;
-    kprintf_serial("scheduler: %d process(es) tracked\n", n);
+    kprintf_serial("scheduler: initialized\n");
     return 0;
 }
 

@@ -135,17 +135,6 @@ static int ata_identify(void) {
     if (ata_sectors48 > 0x0FFFFFFFULL) ata_lba48 = 1;
 
     ata_present = 1;
-    kprintf("[Kernel] ATA: model=");
-    for (int i = 19; i >= 0; i--) {
-        char c1 = ata_model[i] >> 8;
-        char c2 = ata_model[i] & 0xFF;
-        if (c2) kprintf("%c", c2);
-        if (c1) kprintf("%c", c1);
-    }
-    kprintf(" sectors=%s%llu LBA48=%d\n",
-            ata_lba48 ? "(LBA48) " : "",
-            (unsigned long long)(ata_lba48 ? ata_sectors48 : ata_sectors28),
-            ata_lba48);
     return 0;
 }
 

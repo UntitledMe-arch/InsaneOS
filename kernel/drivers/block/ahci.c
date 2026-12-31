@@ -264,9 +264,6 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
         return;
     }
 
-    uint32_t scc = (cap >> CAP_SCC_SHIFT) & CAP_SCC_MASK;
-    kprintf("[Kernel] AHCI: controller found (SCC=%u, CAP=0x%08X)\n", scc, cap);
-
     uint32_t ghc = ahci_read32(AHCI_REG_GHC);
     ghc |= GHC_AE | GHC_IE;
     ahci_write32(AHCI_REG_GHC, ghc);
@@ -284,7 +281,6 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
     if (irq && irq != 0xFF) {
         irq_register_handler(irq, ahci_irq_handler, NULL, "ahci");
         irq_enable(irq);
-        kprintf("[Kernel] AHCI: using IRQ %u\n", irq);
     }
 
     /* Allocate DMA-safe, physically-contiguous buffers for command list,
@@ -306,8 +302,6 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
     if (ahci_port_count > AHCI_MAX_PORTS)
         ahci_port_count = AHCI_MAX_PORTS;
     ahci_ports_implemented = ahci_read32(AHCI_REG_PI);
-    kprintf("[Kernel] AHCI: %d port(s), PI=0x%X\n",
-            ahci_port_count, ahci_ports_implemented);
 
     for (uint32_t p = 0; p < ahci_port_count; p++) {
         if (!(ahci_ports_implemented & (1u << p))) continue;
@@ -346,27 +340,19 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
             if (ahci_port_read32(p, AHCI_PORT_CMD) & CMD_FR) { fr = 1; break; }
         }
         if (!fr) {
-            kprintf("[Kernel] AHCI: port %u: FIS not running\n", p);
             continue;
         }
 
         uint32_t sig = ahci_port_read32(p, AHCI_PORT_SIG);
-        uint32_t ssts = ahci_port_read32(p, AHCI_PORT_SSTS);
 
         if (sig == AHCI_SIG_SATA) {
             ahci_port_types[p] = 1;
-            kprintf("[Kernel] AHCI: port %u: SATA device (SSTS=0x%X)\n",
-                    p, ssts & 0x0F);
         } else if (sig == AHCI_SIG_SATAPI) {
             ahci_port_types[p] = 2;
-            kprintf("[Kernel] AHCI: port %u: SATAPI/optical device\n", p);
         } else if (sig == 0xFFFFFFFF) {
             ahci_port_types[p] = 0;
-            kprintf("[Kernel] AHCI: port %u: no device\n", p);
         } else {
             ahci_port_types[p] = 0;
-            kprintf("[Kernel] AHCI: port %u: unknown signature 0x%08X\n",
-                    p, sig);
         }
 
         if (ahci_port_types[p] == 1) {
@@ -376,10 +362,6 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
                 for (int i = 0; i < 4; i++) {
                     sectors |= ((uint64_t)identify_buf[200 + i]) << (i * 8);
                 }
-                kprintf("[Kernel] AHCI: port %u: SATA device, %llu sectors\n",
-                        p, (unsigned long long)sectors);
-            } else {
-                kprintf("[Kernel] AHCI: port %u: SATA device (capacity unknown)\n", p);
             }
 
             /* Block device ops */
@@ -409,8 +391,7 @@ void ahci_init(uint8_t bus, uint8_t slot, uint8_t func, uint64_t mmio_base) {
     }
 
     ahci_ready = 1;
-    kprintf("[Kernel] AHCI: initialized, %d port(s) implemented, %d block device(s)\n",
-            ahci_port_count, ahci_blk_count);
+    kprintf("[Kernel] AHCI: initialized\n");
 }
 
 int ahci_available(void) { return ahci_ready; }

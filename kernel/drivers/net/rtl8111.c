@@ -125,8 +125,7 @@ void rtl8111_init(uint16_t io_base, uint16_t vendor, uint16_t device) {
                    RTL8111_CMD_ENABLE_TX | RTL8111_CMD_ENABLE_RX);
 
     rtl8111_ready = 1;
-    kprintf("[Kernel] rtl8111: Realtek Gigabit initialized (dev 0x%04x)\n",
-            rtl8111_device_id);
+    kprintf("[Kernel] rtl8111: Realtek Gigabit initialized\n");
 }
 
 int rtl8111_available(void) { return rtl8111_ready; }

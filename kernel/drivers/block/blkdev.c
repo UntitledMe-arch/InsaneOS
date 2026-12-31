@@ -115,9 +115,7 @@ int blk_register(struct blk_device *dev) {
     if (slot < 0) return -1;
     blk_devices[slot] = dev;
     if (slot >= blk_device_count) blk_device_count = slot + 1;
-    kprintf("[Kernel] block: registered %s (type=%u sectors=%llu size=%u)\n",
-            dev->name, dev->type,
-            (unsigned long long)dev->sector_count, dev->sector_size);
+    kprintf("[Kernel] block: registered %s\n", dev->name);
     return slot;
 }
 
@@ -384,12 +382,7 @@ static void blk_scan_ebr(struct blk_device *parent, uint64_t ext_base,
                               *logical_index);
                     int idx = blk_register_partition(parent, abs, size0, name,
                                                      parent->type);
-                    if (idx >= 0) {
-                        kprintf("[Kernel] block: MBR logical partition %s start=%llu size=%llu type=0x%02X\n",
-                                name, (unsigned long long)abs,
-                                (unsigned long long)size0, t0);
-                        (*logical_index)++;
-                    }
+                    if (idx >= 0) (*logical_index)++;
                 }
             }
         }
@@ -435,13 +428,8 @@ static void blk_scan_mbr(struct blk_device *parent, const uint8_t *buf,
         if ((uint64_t)size > parent->sector_count - (uint64_t)start) continue;
         char name[32];
         ksnprintf(name, sizeof(name), "%sp%d", parent->name, i + 1);
-        int idx = blk_register_partition(parent, start, size, name,
-                                         parent->type);
-        if (idx >= 0) {
-            kprintf("[Kernel] block: MBR partition %s start=%llu size=%llu type=0x%02X\n",
-                    name, (unsigned long long)start,
-                    (unsigned long long)size, ptype);
-        }
+        (void)blk_register_partition(parent, start, size, name,
+                                     parent->type);
     }
 }
 
@@ -481,13 +469,8 @@ static void blk_scan_gpt(struct blk_device *parent,
             }
             if (!unique) continue;
         }
-        int idx = blk_register_partition(parent, first_lba, size, name,
-                                         parent->type);
-        if (idx >= 0) {
-            kprintf("[Kernel] block: GPT partition %s start=%llu size=%llu\n",
-                    name, (unsigned long long)first_lba,
-                    (unsigned long long)size);
-        }
+        (void)blk_register_partition(parent, first_lba, size, name,
+                                     parent->type);
     }
 }
 

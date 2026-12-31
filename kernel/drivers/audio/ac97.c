@@ -55,7 +55,7 @@ void ac97_init(void) {
     ac97_write_reg(0x02, 0x8000); /* Master volume */
 
     ac97_ready = 1;
-    kprintf("[Kernel] AC97: initialized (codec ID=0x%04X)\n", ac97_codec_id);
+    kprintf("[Kernel] AC97: initialized\n");
 }
 
 int ac97_available(void) { return ac97_ready; }

@@ -78,8 +78,6 @@ void bochs_init(void) {
     bochs_write_index(BOCHS_DISP_ID_DISP_ENABLE, 1);
 
     bochs_ready = 1;
-    kprintf("[Kernel] Bochs: framebuffer at 0x%08X %ux%u bpp=%u pitch=%u\n",
-            bochs_fb_base, bochs_width, bochs_height, bochs_bpp, bochs_pitch);
 }
 
 int bochs_available(void) { return bochs_ready; }

@@ -191,7 +191,7 @@ void virtio_blk_init(uint16_t io_base) {
 
     /* Read device features and negotiate */
     uint32_t host_features = virtio_blk_read_cfg(VIRTIO_PCI_HOST_FEATURES);
-    kprintf("[Kernel] VirtIO-blk: host features=0x%08X\n", host_features);
+    (void)host_features;
 
     /* Legacy queue path: negotiate no optional features (this driver does
      * not implement EVENT_IDX, INDIRECT_DESC or ANY_LAYOUT semantics). */
@@ -201,8 +201,6 @@ void virtio_blk_init(uint16_t io_base) {
     uint32_t cap_lo = virtio_blk_read_cfg(VIRTIO_PCI_CONFIG + VIRTIO_BLK_CFG_CAPACITY);
     uint32_t cap_hi = virtio_blk_read_cfg(VIRTIO_PCI_CONFIG + VIRTIO_BLK_CFG_CAPACITY + 4);
     virtio_blk_capacity = ((uint64_t)cap_hi << 32) | cap_lo;
-    kprintf("[Kernel] VirtIO-blk: capacity=%llu sectors\n",
-            (unsigned long long)virtio_blk_capacity);
 
     /* Setup queue 0 */
     virtio_select_queue(0);
@@ -218,8 +216,6 @@ void virtio_blk_init(uint16_t io_base) {
     /* Give the device the physical address of the (static) virtqueue. */
     uint64_t vq_phys = blk_virt_to_phys(vq_mem);
     virtio_write_queue_pfn(vq_phys / 4096);
-    kprintf("[Kernel] VirtIO-blk: vq_phys=%llx qsize=%u\n",
-            (unsigned long long)vq_phys, virtio_blk_queue_size);
 
     /* Mark driver OK */
     virtio_blk_write_status(VIRTIO_STATUS_DRIVER_OK);

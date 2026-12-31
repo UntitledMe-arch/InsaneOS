@@ -1424,8 +1424,7 @@ static void cmd_blkwrite(const char *arg) {
         err("blkwrite: I/O error\n");
         return;
     }
-    out("wrote "); outnum(nbytes); out(" bytes to ");
-    out(dev); out(" @ "); outnum((long)lba); out("\n");
+    out("wrote "); out(dev); out("\n");
 }
 
 static void cmd_blkflush(const char *arg) {
@@ -1470,9 +1469,7 @@ static void cmd_mkfs(const char *arg) {
 
     long r = sys1(SYS_MKFS, (long)devname);
     if (r == SYS_MKFS_OK) {
-        out("formatted /dev/"); out(devname); out(" as CFS (");
-        outnum((long)info.sector_count); out(" sectors, ");
-        outnum((long)blk_sector_size(&info)); out(" bytes/sector)\n");
+        out("formatted /dev/"); out(devname); out(" as CFS\n");
     } else if (r == SYS_MKFS_EINVAL) {
         err("mkfs.cfs: invalid device or unsupported geometry: "); err(dev); err("\n");
     } else if (r == SYS_MKFS_ENODEV) {

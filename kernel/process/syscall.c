@@ -548,7 +548,6 @@ uint64_t syscall_dispatch(void *void_frame) {
 
     case SYS_REBOOT:
         if (!proc_has_cap(CAP_SYS_BOOT)) { f->rax = (uint64_t)-1; break; }
-        kprintf("[Kernel] Reboot requested\n");
         outb(0x64, 0xFE);
         { struct { uint16_t limit; uint64_t base; } __attribute__((packed)) nullidt = {0, 0};
           __asm__ volatile("lidt %0; int $0x03" : : "m"(nullidt)); }
@@ -556,7 +555,6 @@ uint64_t syscall_dispatch(void *void_frame) {
 
     case SYS_SHUTDOWN:
         if (!proc_has_cap(CAP_SYS_BOOT)) { f->rax = (uint64_t)-1; break; }
-        kprintf("[Kernel] Shutdown requested\n");
         outw(0x604, 0x2000);
         outw(0xB004, 0x2000);
         outw(0x4004, 0x3400);

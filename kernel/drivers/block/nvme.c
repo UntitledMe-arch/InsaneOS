@@ -534,8 +534,6 @@ void nvme_init(uint64_t mmio_base) {
     }
 
     uint32_t mpsmin = (uint32_t)((cap >> NVME_CAP_MPSMIN_SHIFT) & 0xFULL);
-    kprintf("[Kernel] NVMe: controller found (CAP=0x%lX, MQES=%u, DSTRD=%u)\n",
-            (unsigned long)cap, (unsigned)mqes, (unsigned)dstrd);
     if (mpsmin != 0) {
         kprintf("[Kernel] NVMe: unsupported MPSMIN=%u (need 4 KiB pages)\n",
                 (unsigned)mpsmin);
@@ -620,9 +618,6 @@ void nvme_init(uint64_t mmio_base) {
     {
         const uint8_t *id = (const uint8_t *)nvme_identify_dma.virt;
         nvme_mdts = id[77];
-        uint32_t nn = nvme_rd32(id + 516);
-        kprintf("[Kernel] NVMe: identify controller MDTS=%u NN=%u\n",
-                (unsigned)nvme_mdts, (unsigned)nn);
     }
 
     /* Identify Active Namespace List (CNS=2). Fall back to NSID 1. */
@@ -688,9 +683,6 @@ void nvme_init(uint64_t mmio_base) {
         st->sector_size = sector_size;
         st->valid = true;
         nvme_ns_count++;
-        kprintf("[Kernel] NVMe: namespace %u: %llu sectors x %u bytes\n",
-                (unsigned)nsid, (unsigned long long)nsze,
-                (unsigned)sector_size);
     }
 
     /* Create I/O completion queue (qid 1), then submission queue (qid 1). */
@@ -702,11 +694,8 @@ void nvme_init(uint64_t mmio_base) {
         kprintf("[Kernel] NVMe: create I/O SQ failed\n");
         goto fail;
     }
-    kprintf("[Kernel] NVMe: queues ready (qsize=%u)\n", (unsigned)nvme_qsize);
-
     nvme_ready = 1;
-    kprintf("[Kernel] NVMe: initialized (%u namespace(s))\n",
-            (unsigned)nvme_ns_count);
+    kprintf("[Kernel] NVMe: initialized\n");
     return;
 
 fail:

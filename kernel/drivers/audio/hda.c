@@ -64,11 +64,6 @@ static int hda_probe(uint64_t mmio_base) {
     hda_out_conversions = (gcap >> HDA_GCAP_OCSHIFT) & 0xF;
     hda_in_conversions  = (gcap >> HDA_GCAP_ICSHIFT) & 0xF;
 
-    kprintf("[Kernel] HDA: controller rev %u.%u detected\n",
-            hda_major, hda_minor);
-    kprintf("[Kernel] HDA: %u output, %u input conversions\n",
-            hda_out_conversions, hda_in_conversions);
-
     return 0;
 }
 
@@ -79,7 +74,6 @@ static int hda_detect_codecs(void) {
     for (int i = 0; i < 32; i++) {
         if (sts & (1u << i)) {
             codec_count++;
-            kprintf("[Kernel] HDA: codec detected at address %d\n", i);
         }
     }
     return codec_count;
@@ -105,12 +99,10 @@ void hda_init(uint64_t mmio_base, uint16_t vendor, uint16_t device) {
     hda_write16(HDA_INTCTL, HDA_CINTEN);
 
     /* Detect codecs */
-    int codec_count = hda_detect_codecs();
-    kprintf("[Kernel] HDA: %d codec(s) detected\n", codec_count);
+    (void)hda_detect_codecs();
 
     hda_ready = 1;
-    kprintf("[Kernel] HDA: initialized (vendor 0x%04x device 0x%04x)\n",
-            hda_vendor, hda_device);
+    kprintf("[Kernel] HDA: initialized\n");
 }
 
 int hda_available(void) { return hda_ready; }
